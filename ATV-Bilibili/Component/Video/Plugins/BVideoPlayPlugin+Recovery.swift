@@ -78,7 +78,11 @@ extension BVideoPlayPlugin {
     }
 
     @MainActor
-    func switchQuality(to qualityId: Int, streamIndex: Int?) async -> Bool {
+    func switchQuality(to qualityId: Int, streamIndex: Int?, isUserInitiated: Bool = false) async -> Bool {
+        // 用户从画质菜单手动锁档：尊重用户选择，后续不再自动降档（设置开关仍可兜底）
+        if isUserInitiated {
+            didUserSelectQuality = true
+        }
         guard !isRebuildingPlayer else {
             Logger.info("[quality] 已有播放器重建在进行，跳过本次画质切换")
             return false
@@ -92,7 +96,6 @@ extension BVideoPlayPlugin {
         // 用户按暂停时切画质，不应被强行续播；0 秒也应允许切（旧实现会静默 return）
         let shouldResume = !isUserPaused
 
-        // 保存当前播放位置
         currentPlaybackTime = max(0, currentTime)
         // 这条路径装完后会按当前进度 seek，不能再让 readyToPlay 回到详情页断点
         hasAppliedStartPosition = true
@@ -107,7 +110,6 @@ extension BVideoPlayPlugin {
             }
         }
 
-        // 重新加载视频，使用新的画质
         do {
             let generation = beginLoadGeneration()
             try await playmedia(urlInfo: playData.videoPlayURLInfo,
@@ -130,6 +132,10 @@ extension BVideoPlayPlugin {
             } else {
                 newPlayer.pause()
             }
+            // 换到新流后旧的卡顿事件不再代表当前画质
+            stallEventCount = 0
+            stallEventWindowStart = nil
+            pendingNetworkRecovery = false
             return true
         } catch is CancellationError {
             return false

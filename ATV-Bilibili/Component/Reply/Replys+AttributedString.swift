@@ -26,15 +26,14 @@ extension Replys.Reply {
             let emoteSize = 36.0
             for range in ranges {
                 let textAttachment = NSTextAttachment()
+                // 先落位尺寸再等图加载：自撑高测量与首帧排版都以最终行高为准，
+                // 图片回来只换内容不改边界，避免行高变化导致的高度跳动/末行截断
+                textAttachment.bounds = CGRect(x: 0, y: descender, width: emoteSize, height: emoteSize)
                 let textAttachmentString = NSMutableAttributedString(attachment: textAttachment)
                 textAttachmentString.append(NSAttributedString(string: " ", attributes: [.font: UIFont.systemFont(ofSize: 10)]))
                 attr.replaceCharacters(in: NSRange(range, in: attr.string), with: textAttachmentString)
                 KF.url(url)
                     .resizing(referenceSize: CGSize(width: emoteSize, height: emoteSize))
-                    .onSuccess { [weak textAttachment] res in
-                        guard let textAttachment = textAttachment else { return }
-                        textAttachment.bounds = CGRect(x: 0, y: descender, width: emoteSize, height: emoteSize)
-                    }
                     .set(to: textAttachment, attributedView: displayView)
             }
         }

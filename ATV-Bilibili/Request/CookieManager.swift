@@ -48,7 +48,7 @@ struct StoredCookie: Codable, Equatable {
 /// tvOS 上 HTTPCookieStorage 没有可用的独立实例初始化入口（只有 shared / App Group），
 /// 无法做到「每账号一套存储」，因此改为自管 `[HTTPCookie]`：切号只切换「当前活动账号」，
 /// 其它账号的 Cookie 原样保留；请求头里的 Cookie 由活动账号在**请求创建时**快照注入
-/// （见 WebRequest / ApiRequest），后续换号不会改写已在途请求，故不会串用新账号的 Cookie。
+/// （见 WebRequest），后续换号不会改写已在途请求，故不会串用新账号的 Cookie。
 class CookieHandler {
     static let shared: CookieHandler = .init()
 

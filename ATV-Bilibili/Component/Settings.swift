@@ -82,6 +82,12 @@ enum Settings {
     @UserDefault(.multiCDNEnabled, defaultValue: false)
     static var multiCDNEnabled: Bool
 
+    /// 网络吞吐不足、反复卡顿时自动降一档画质（默认开）。
+    /// 只在换源也找不到更快 CDN 时触发，单次播放会话最多降两档；
+    /// 用户手动选过画质后不再自动降档。
+    @UserDefault(.autoQualityDowngrade, defaultValue: true)
+    static var autoQualityDowngrade: Bool
+
     @UserDefault(.danmakuMask, defaultValue: true)
     static var danmakuMask: Bool
 

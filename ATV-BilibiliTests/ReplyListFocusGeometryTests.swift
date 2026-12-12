@@ -65,8 +65,8 @@ final class ReplyListFocusGeometryTests: XCTestCase {
     // MARK: - 详情页评论区
 
     func test_detailPageReplyList_secondRowStaysInsideExpandedCollectionView() throws {
-        let storyboard = UIStoryboard(name: "Main", bundle: .main)
-        let vc = try XCTUnwrap(storyboard.instantiateViewController(withIdentifier: "VideoDetailViewController") as? VideoDetailViewController)
+        // 详情页已改纯代码装配（F3 去 storyboard），直接构造即可
+        let vc = VideoDetailViewController()
         vc.view.frame = CGRect(x: 0, y: 0, width: 1920, height: 1080)
 
         let window = UIWindow(frame: vc.view.frame)
@@ -116,6 +116,55 @@ final class ReplyListFocusGeometryTests: XCTestCase {
                              "详情页内容应超出一屏（否则下移无处可去）")
     }
 
+    func test_replyDetailCellsFirstMeasureReturnFullHeight() throws {
+        // 自撑高必须与「是否已布局过」无关：首次测量早于布局时，
+        // UILabel 若未定 preferredMaxLayoutWidth 会按单行宽度上报高度，
+        // 主评论会因此被定死成一行 + 省略号（真机 tvOS 27.2.1 已复现）
+        let longMessage = String(repeating: "这是一段很长的评论内容需要完整显示", count: 120)
+
+        let main = ReplyCell(frame: CGRect(x: 0, y: 0, width: 1800, height: 300))
+        main.selfSizingContent = true
+        main.config(reply: makeReply(message: longMessage), style: .detail, jumpItems: [])
+        let mainAttrs = UICollectionViewLayoutAttributes(forCellWith: IndexPath(item: 0, section: 0))
+        mainAttrs.frame = CGRect(x: 0, y: 0, width: 1800, height: 300)
+        let mainFitted = main.preferredLayoutAttributesFitting(mainAttrs)
+        XCTAssertGreaterThan(mainFitted.frame.height, 600, "主评论首次测量就应返回完整高度")
+
+        let sub = ReplyCell(frame: CGRect(x: 0, y: 0, width: 1800, height: 140))
+        sub.selfSizingContent = true
+        sub.config(reply: makeReply(message: longMessage), style: .compact)
+        let subAttrs = UICollectionViewLayoutAttributes(forCellWith: IndexPath(item: 0, section: 1))
+        subAttrs.frame = CGRect(x: 0, y: 0, width: 1800, height: 140)
+        let subFitted = sub.preferredLayoutAttributesFitting(subAttrs)
+        XCTAssertGreaterThan(subFitted.frame.height, 600, "子评论首次测量就应返回完整高度")
+    }
+
+    func test_detailPageLongCommentCardKeepsCompactCardSize() throws {
+        // 详情页网格卡保持固定 430×270：长评论在这里按 3 行省略是设计如此，
+        // 「完整显示」由点开后的楼中楼页负责（见下方楼中楼测试）
+        let vc = VideoDetailViewController()
+        vc.view.frame = CGRect(x: 0, y: 0, width: 1920, height: 1080)
+
+        let window = UIWindow(frame: vc.view.frame)
+        window.rootViewController = vc
+        window.isHidden = false
+
+        let longMessage = String(repeating: "这是一段很长的评论内容需要完整显示", count: 40)
+        vc.hotReplies = [makeReply(message: longMessage), makeReply(message: "短评"), makeReply(message: "短评"), makeReply(message: "短评")]
+        vc.latestReplies = []
+        vc.displayedReplies = vc.hotReplies
+        vc.hasMoreReplies = false
+        vc.updateCommentsTitle()
+        vc.replysCollectionView.reloadData()
+        settleLayout(in: vc.view)
+
+        let cv: UICollectionView = vc.replysCollectionView
+        let layout = try XCTUnwrap(cv.collectionViewLayout as? UICollectionViewFlowLayout)
+        let longAttrs = try XCTUnwrap(layout.layoutAttributesForItem(at: IndexPath(item: 0, section: 0)))
+        XCTAssertEqual(longAttrs.frame.width, 430, accuracy: 1, "卡宽保持 430")
+        XCTAssertEqual(longAttrs.frame.height, 270, accuracy: 1, "卡高保持 270（不随长评论撑高）")
+    }
+
     // MARK: - 楼中楼页（单一纵向列表）
 
     func test_replyDetailPage_singleCollectionViewReachesAllSubReplies() throws {
@@ -130,12 +179,18 @@ final class ReplyListFocusGeometryTests: XCTestCase {
 
         let contentView = try XCTUnwrap(vc.view.subviews.first)
 
-        // 1) 单一滚动容器：contentView 直接子视图里只有一个 UICollectionView，不再有平级的主评论 UIScrollView
-        let scrollChildren = contentView.subviews.filter { $0 is UIScrollView }
-        XCTAssertEqual(scrollChildren.count, 1, "整页应只有一个滚动容器（单一 collectionView）")
-        let cv = try XCTUnwrap(scrollChildren.first as? UICollectionView)
-        XCTAssertTrue(cv.isScrollEnabled)
+        // 1) 焦点可下移的结构：外层一个滚动容器（UIScrollView），评论集合视图自身不滚动、
+        //    按 contentSize 完全展开——所有卡片始终存在，焦点下移永远有目标
+        let outerScrollViews = contentView.subviews
+            .compactMap { $0 as? UIScrollView }
+            .filter { !($0 is UICollectionView) }
+        XCTAssertEqual(outerScrollViews.count, 1, "外层应只有一个滚动容器")
+        let pageScrollView = try XCTUnwrap(outerScrollViews.first)
+        let cv = try XCTUnwrap(firstDescendant(of: UICollectionView.self, in: pageScrollView))
+        XCTAssertFalse(cv.isScrollEnabled, "评论集合视图自身不滚动（滚动由外层承担）")
         XCTAssertTrue(cv.collectionViewLayout is UICollectionViewCompositionalLayout)
+        XCTAssertEqual(cv.contentSize.height, cv.frame.height, accuracy: 1,
+                       "集合视图高度应与 contentSize 一致（完全展开、不内部滚动）")
 
         // 2) 两 section：主评论 1 条 + 子评论 9 条
         XCTAssertEqual(vc.numberOfSections(in: cv), 2)
@@ -158,7 +213,9 @@ final class ReplyListFocusGeometryTests: XCTestCase {
 
         // 4) 9 条内容超出一屏、所有行落在内容区内；已显示（非 hidden）的 cell 必须可聚焦
         // （屏幕外预取的 cell 会带 isHidden，跳过即可，不拿它断言）
-        XCTAssertGreaterThan(cv.contentSize.height, cv.frame.height)
+        XCTAssertGreaterThan(cv.contentSize.height, 1080, "主评论 + 9 条子评论应超出一屏")
+        XCTAssertGreaterThan(pageScrollView.contentSize.height, pageScrollView.bounds.height,
+                             "整页滚动由外层 scrollView 承担")
         for index in 0..<9 {
             let indexPath = IndexPath(item: index, section: 1)
             let attrs = try XCTUnwrap(layout.layoutAttributesForItem(at: indexPath))

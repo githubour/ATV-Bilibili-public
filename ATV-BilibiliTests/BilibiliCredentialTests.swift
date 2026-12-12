@@ -31,12 +31,12 @@ final class BilibiliCredentialTests: XCTestCase {
     }
 
     func testEffectiveCredentialsAreNeverEmpty() {
-        XCTAssertFalse(ApiRequest.appkey.isEmpty)
-        XCTAssertFalse(ApiRequest.appsec.isEmpty)
-        XCTAssertFalse(ApiRequest.appkey.contains("$("), "构建变量未展开时不能把字面量当 appkey")
-        XCTAssertFalse(ApiRequest.appsec.contains("$("), "构建变量未展开时不能把字面量当 appsec")
-        XCTAssertEqual(ApiRequest.appkey.count, 16, "B 站 appkey 固定 16 位")
-        XCTAssertEqual(ApiRequest.appsec.count, 32, "B 站 appsec 固定 32 位")
+        XCTAssertFalse(BilibiliCredential.appKey.isEmpty)
+        XCTAssertFalse(BilibiliCredential.appSecret.isEmpty)
+        XCTAssertFalse(BilibiliCredential.appKey.contains("$("), "构建变量未展开时不能把字面量当 appkey")
+        XCTAssertFalse(BilibiliCredential.appSecret.contains("$("), "构建变量未展开时不能把字面量当 appsec")
+        XCTAssertEqual(BilibiliCredential.appKey.count, 16, "B 站 appkey 固定 16 位")
+        XCTAssertEqual(BilibiliCredential.appSecret.count, 32, "B 站 appsec 固定 32 位")
     }
 
     /// 未配置环境下必须与公开常量一致（默认构建的行为不变）
@@ -44,8 +44,8 @@ final class BilibiliCredentialTests: XCTestCase {
         let raw = Bundle.main.object(forInfoDictionaryKey: "BilibiliAppKey") as? String
         let resolvedFromBundle = BilibiliCredential.resolve(value: raw,
                                                             fallback: BilibiliCredential.publicAppKey)
-        XCTAssertEqual(ApiRequest.appkey, resolvedFromBundle)
-        XCTAssertEqual(ApiRequest.appsec,
+        XCTAssertEqual(BilibiliCredential.appKey, resolvedFromBundle)
+        XCTAssertEqual(BilibiliCredential.appSecret,
                        BilibiliCredential.resolve(value: Bundle.main.object(forInfoDictionaryKey: "BilibiliAppSecret") as? String,
                                                   fallback: BilibiliCredential.publicAppSecret))
     }

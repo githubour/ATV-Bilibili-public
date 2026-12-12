@@ -144,6 +144,9 @@ class PersonalViewController: UIViewController, BLTabBarContentVCProtocol, Child
 
     private func makeCellModel(for page: TabBarPage) -> CellModel? {
         let vc = TabBarPageVCFactory.createVC(for: page)
+        // 个人中心右侧内容区是窄栏：嵌入的列表页统一用侧栏网格。
+        // 由宿主在这里显式指定，通用 Feed 组件不再反向识别 PersonalViewController。
+        (vc as? FeedDisplayStyleOverridable)?.feedDisplayStyleOverride = .sideBar
         if page.requirePresentInPersonalPage {
             // 需要整屏展示的页面（收藏/搜索等）只在按下确认键时打开，
             // 否则光标扫过就弹出整屏页面很突兀
@@ -164,7 +167,7 @@ class PersonalViewController: UIViewController, BLTabBarContentVCProtocol, Child
         presentConfirm(title: "确定登出？", confirmTitle: "确定") { [weak self] in
             Task { [weak self] in
                 await WebRequest.logout()
-                let hasRemainingAccount = ApiRequest.logout()
+                let hasRemainingAccount = WebRequest.removeActiveAccount()
                 // 登录态落定后立刻刷新 Top Shelf: 登出清掉个人数据, 换号拉新数据
                 TopShelfSyncManager.shared.refresh(force: true)
                 if hasRemainingAccount {

@@ -10,75 +10,37 @@ import CryptoKit
 import Foundation
 
 extension WebRequest {
-    /// WBI 预热请求专用：不读写 URLSession 的共享 cookie 存储，
-    /// Cookie 一律从 CookieHandler 按当前账号显式注入。
-    private static let wbiURLSession: URLSession = {
-        let config = URLSessionConfiguration.ephemeral
-        config.httpShouldSetCookies = false
-        config.timeoutIntervalForRequest = 10
-        config.timeoutIntervalForResource = 10
-        return URLSession(configuration: config)
-    }()
-
-    private static let wbiAFSession: Session = {
-        let config = URLSessionConfiguration.ephemeral
-        config.httpShouldSetCookies = false
-        config.timeoutIntervalForRequest = 10
-        config.timeoutIntervalForResource = 10
-        return Session(configuration: config)
-    }()
-
+    /// 把 GET 请求转成带 WBI 签名的完整 URL；失败返回 nil（调用方按原参数直接请求）。
+    /// 预热的两次取 key/取 webId 请求也走 noCookie 会话，Cookie 由 CookieHandler 显式注入。
     static func addWbiSign(method: HTTPMethod = .get,
                            url: URLConvertible,
-                           parameters: Parameters = [:],
-                           onComplete: @escaping (String?) -> Void)
+                           parameters: Parameters = [:]) async -> String?
     {
-        do {
-            let urlObj = try url.asURL()
-            if method == .get {
-                var request = URLRequest(url: urlObj)
-                request.method = .get
-                request = try URLEncoding.queryString.encode(request, with: parameters)
-                if let query = request.url?.query(percentEncoded: true) {
-                    biliWbiSign(param: query) { res in
-                        if let res {
-                            let urlString = urlObj.absoluteString + "?" + res
-                            onComplete(urlString)
-                            return
-                        } else {
-                            onComplete(nil)
-                        }
-                    }
-                    return
-                }
-            }
-            onComplete(nil)
-        } catch {
-            onComplete(nil)
-        }
+        guard method == .get, let urlObj = try? url.asURL() else { return nil }
+        var request = URLRequest(url: urlObj)
+        request.method = .get
+        guard let encoded = try? URLEncoding.queryString.encode(request, with: parameters),
+              let query = encoded.url?.query(percentEncoded: true)
+        else { return nil }
+        guard let signedQuery = await biliWbiSign(param: query) else { return nil }
+        return urlObj.absoluteString + "?" + signedQuery
     }
 
     // https://github.com/SocialSisterYi/bilibili-API-collect/blob/master/docs/misc/sign/wbi.md#Swift
     /// 原 184 行三层嵌套闭包拆成三段：取 keys → 取 webId → 纯函数拼签名串，逻辑逐字未动。
-    private static func biliWbiSign(param: String, completion: @escaping (String?) -> Void) {
-        fetchWbiKeys { result in
-            switch result {
-            case let .success(keys):
-                fetchWebId(needRefresh: keys.refresh) { webId in
-                    completion(buildSignedQuery(param: param, webId: webId, imgKey: keys.imgKey, subKey: keys.subKey))
-                }
-            case let .failure(error):
-                Logger.warn("[wbi] get keys fail: \(error)")
-                completion(nil)
-            }
+    private static func biliWbiSign(param: String) async -> String? {
+        guard let keys = await fetchWbiKeys() else {
+            Logger.warn("[wbi] get keys fail")
+            return nil
         }
+        let webId = await fetchWebId(needRefresh: keys.refresh)
+        return buildSignedQuery(param: param, webId: webId, imgKey: keys.imgKey, subKey: keys.subKey)
     }
 
-    /// 拉 wbi_img 的 img/sub key（2 小时缓存，nav 响应异常时返回失败而不是空串往下走）。
-    private static func fetchWbiKeys(completion: @escaping (Result<(imgKey: String, subKey: String, refresh: Bool), Error>) -> Void) {
+    /// 拉 wbi_img 的 img/sub key（2 小时缓存，nav 响应异常时返回 nil 而不是空串往下走）。
+    private static func fetchWbiKeys() async -> (imgKey: String, subKey: String, refresh: Bool)? {
         if let cached = WbiKeysCache.shared.cachedKeys(maxAge: 60 * 60 * 2) {
-            completion(.success((cached.imgKey, cached.subKey, false)))
-            return
+            return (cached.imgKey, cached.subKey, false)
         }
 
         var headers: HTTPHeaders = [
@@ -89,42 +51,38 @@ extension WebRequest {
             headers.add(HTTPHeader(name: "Cookie", value: cookieHeader))
         }
 
-        wbiAFSession.request(WebRequest.EndPoint.nav, headers: headers).responseData { response in
-            switch response.result {
-            case let .success(value):
-                let imgURL = APIResponse.string(from: value, path: "data", "wbi_img", "img_url")
-                let subURL = APIResponse.string(from: value, path: "data", "wbi_img", "sub_url")
-                let imgKey = imgURL.components(separatedBy: "/").last?.components(separatedBy: ".").first ?? ""
-                let subKey = subURL.components(separatedBy: "/").last?.components(separatedBy: ".").first ?? ""
-                // nav 响应结构变化/风控页会解析出空串：绝不能当 success 往下走，
-                // deriveMixinKey 对短串取下标会直接越界崩溃——签名失败降级即可
-                guard !imgKey.isEmpty, !subKey.isEmpty else {
-                    completion(.failure(WbiSignError.emptyKeys))
-                    return
-                }
-                WbiKeysCache.shared.update(imgKey: imgKey, subKey: subKey)
-                completion(.success((imgKey, subKey, true)))
-            case let .failure(error):
-                completion(.failure(error))
-            }
+        guard let url = URL(string: WebRequest.EndPoint.nav) else { return nil }
+        var request = URLRequest(url: url)
+        for header in headers {
+            request.setValue(header.value, forHTTPHeaderField: header.name)
         }
+        guard let (value, _) = try? await WebRequest.urlSession.data(for: request) else {
+            return nil
+        }
+
+        let imgURL = APIResponse.string(from: value, path: "data", "wbi_img", "img_url")
+        let subURL = APIResponse.string(from: value, path: "data", "wbi_img", "sub_url")
+        let imgKey = imgURL.components(separatedBy: "/").last?.components(separatedBy: ".").first ?? ""
+        let subKey = subURL.components(separatedBy: "/").last?.components(separatedBy: ".").first ?? ""
+        // nav 响应结构变化/风控页会解析出空串：绝不能当 success 往下走，
+        // deriveMixinKey 对短串取下标会直接越界崩溃——签名失败降级即可
+        guard !imgKey.isEmpty, !subKey.isEmpty else { return nil }
+
+        WbiKeysCache.shared.update(imgKey: imgKey, subKey: subKey)
+        return (imgKey, subKey, true)
     }
 
     /// 从直播间页 HTML 抓 visit_id（access_id）作 w_webid；needRefresh 时绕过缓存重抓。
-    private static func fetchWebId(needRefresh: Bool = false, completion: @escaping (String?) -> Void) {
+    private static func fetchWebId(needRefresh: Bool = false) async -> String? {
         if let cached = WebIdCache.shared.webId, !needRefresh {
-            completion(cached)
-            return
+            return cached
         }
 
         // Generate random visit_id (16 char lowercase hex string)
         let visitId = UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(16).lowercased()
         let urlString = "https://live.bilibili.com/p/eden/area-tags?parentAreaId=2&areaId=0&visit_id=\(visitId)"
 
-        guard let url = URL(string: urlString) else {
-            completion(nil)
-            return
-        }
+        guard let url = URL(string: urlString) else { return nil }
 
         var request = URLRequest(url: url)
         request.setValue(Keys.userAgent, forHTTPHeaderField: "User-Agent")
@@ -134,31 +92,25 @@ extension WebRequest {
             request.setValue(cookieHeader, forHTTPHeaderField: "Cookie")
         }
 
-        let task = wbiURLSession.dataTask(with: request) { data, response, error in
-            guard let data = data,
-                  let html = String(data: data, encoding: .utf8),
-                  error == nil
-            else {
-                completion(nil)
-                return
-            }
-
-            do {
-                // Look for window._render_data_ = {"access_id":"..."}
-                let regex = try NSRegularExpression(pattern: #"window\._render_data_\s*=\s*\{\"access_id\":\"([^\"]+)\""#, options: [])
-                if let match = regex.firstMatch(in: html, range: NSRange(html.startIndex..., in: html)),
-                   let range = Range(match.range(at: 1), in: html)
-                {
-                    let accessId = String(html[range])
-                    WebIdCache.shared.store(accessId)
-                    completion(accessId)
-                    return
-                }
-            } catch {}
-
-            completion(nil)
+        guard let (data, _) = try? await WebRequest.urlSession.data(for: request),
+              let html = String(data: data, encoding: .utf8)
+        else {
+            return nil
         }
-        task.resume()
+
+        do {
+            // Look for window._render_data_ = {"access_id":"..."}
+            let regex = try NSRegularExpression(pattern: #"window\._render_data_\s*=\s*\{\"access_id\":\"([^\"]+)\""#, options: [])
+            if let match = regex.firstMatch(in: html, range: NSRange(html.startIndex..., in: html)),
+               let range = Range(match.range(at: 1), in: html)
+            {
+                let accessId = String(html[range])
+                WebIdCache.shared.store(accessId)
+                return accessId
+            }
+        } catch {}
+
+        return nil
     }
 
     /// 签名收尾（纯函数）：query 解码回字典 → 补 w_webid → encWbi 签名 →

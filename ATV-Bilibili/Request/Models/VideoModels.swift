@@ -304,3 +304,30 @@ struct SubtitleContent: Codable, Hashable {
     let location: Int
     let content: String
 }
+
+/// UP 空间投稿（App 端 cursor 接口，原 UpSpaceListData，随 F1 迁入）
+struct UpSpaceListData: Codable, Hashable, DisplayData, PlayableData {
+    let title: String
+    let author: String
+    let param: String
+    let cover: URL?
+    let play: Int
+    let danmaku: Int
+    let duration: Int
+    let ctime: Int
+
+    // PlayableData
+    var aid: Int { return Int(param) ?? 0 }
+    var cid: Int { return 0 }
+
+    // DisplayData
+    var ownerName: String {
+        return author
+    }
+
+    var pic: URL? { return cover }
+    var date: String? { DateFormatter.stringFor(timestamp: ctime) }
+    var overlay: DisplayOverlay? {
+        .video(play: play, danmaku: danmaku, durationText: TimeInterval(duration).timeString())
+    }
+}

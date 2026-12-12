@@ -156,7 +156,8 @@ extension BilibiliVideoResourceLoaderDelegate {
         }
 
         playList.append("\n#EXT-X-ENDLIST")
-
+        let totalBytes = segment.segments.reduce(Int64(0)) { $0 + Int64($1.size) }
+        Logger.info("[hls] media playlist qn=\(info.info.id) codec=\(info.info.codecs) host=\(segmentURL.urlHost ?? "-") segs=\(segment.segments.count) total=\(totalBytes)B moov=\(moovOffset)+\(moovIdx + 1) media=\(mediaURL.hasPrefix("http://127.0.0.1") ? "proxy" : "cdn")")
         return playList
     }
 

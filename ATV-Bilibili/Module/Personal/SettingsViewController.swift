@@ -253,6 +253,7 @@ class SettingsViewController: UIViewController {
             }
             Toggle(title: "AVC 优先（卡顿时可尝试开启）", setting: Settings.preferAvc, onChange: Settings.preferAvc.toggle())
             Toggle(title: "多 CDN 并发加速", setting: Settings.multiCDNEnabled, onChange: Settings.multiCDNEnabled.toggle())
+            Toggle(title: "网络不足时自动降低画质", setting: Settings.autoQualityDowngrade, onChange: Settings.autoQualityDowngrade.toggle())
             Toggle(title: "无损音频和杜比全景声", setting: Settings.losslessAudio, onChange: Settings.losslessAudio.toggle())
             Toggle(title: "匹配视频内容", setting: Settings.contentMatch, onChange: Settings.contentMatch.toggle())
             Toggle(title: "仅在HDR视频匹配视频内容", setting: Settings.contentMatchOnlyInHDR, onChange: Settings.contentMatchOnlyInHDR.toggle())
@@ -315,7 +316,6 @@ class SettingsViewController: UIViewController {
             }
             Toggle(title: "智能防挡弹幕", setting: Settings.danmakuMask, onChange: Settings.danmakuMask.toggle())
 
-            // 添加弹幕透明度设置
             Actions(title: "弹幕透明度", message: "调整弹幕的透明度",
                     current: Settings.danmakuAlpha.title,
                     options: DanmakuAlpha.allCases,
@@ -324,7 +324,6 @@ class SettingsViewController: UIViewController {
                 Settings.danmakuAlpha = value
             }
 
-            // 添加弹幕描边宽度设置
             Actions(title: "弹幕描边宽度", message: "调整弹幕描边的粗细",
                     current: Settings.danmakuStrokeWidth.title,
                     options: DanmakuStrokeWidth.allCases,
@@ -333,7 +332,6 @@ class SettingsViewController: UIViewController {
                 Settings.danmakuStrokeWidth = value
             }
 
-            // 添加弹幕描边透明度设置
             Actions(title: "弹幕描边透明度", message: "调整弹幕描边的透明度",
                     current: Settings.danmakuStrokeAlpha.title,
                     options: DanmakuStrokeAlpha.allCases,

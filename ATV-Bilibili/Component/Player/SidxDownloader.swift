@@ -37,7 +37,7 @@ actor SidxDownloader {
         config.timeoutIntervalForRequest = 6
         config.timeoutIntervalForResource = 10
         config.headers = HTTPHeaders(["User-Agent": Keys.userAgent])
-        return Session(configuration: config)
+        return Session(configuration: config, delegate: SingleMetricsSessionDelegate())
     }()
 
     /// 进程级共享：delegate 在切画质/换源时会整体重建，实例级缓存会让同一流的 sidx 反复下载

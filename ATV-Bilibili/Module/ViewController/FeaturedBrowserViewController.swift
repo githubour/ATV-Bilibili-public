@@ -1,7 +1,7 @@
 import Foundation
 import UIKit
 
-private extension ApiRequest.FeedResp.Items {
+private extension FeedResp.Items {
     func toFeaturedFeedFlowItem(durationLimit: FeaturedDurationLimit) -> FeedFlowItem? {
         guard goto == "av", can_play == 1 else { return nil }
         if Settings.featuredContentSafetyFilterEnabled,
@@ -113,7 +113,7 @@ final class FeaturedFeedFlowDataSource: FeedFlowDataSource {
         while accepted.count < targetCount, pagesScanned < maxSourcePages, !reachedEnd {
             try Task.checkCancellation()
             let requestedSourceIdx = resolvedIdx
-            let sourceItems = try await ApiRequest.getFeeds(lastIdx: resolvedIdx ?? 0)
+            let sourceItems = try await WebRequest.getFeeds(lastIdx: resolvedIdx ?? 0)
             try Task.checkCancellation()
             pagesScanned += 1
             guard let pageLastIdx = sourceItems.last?.idx else {

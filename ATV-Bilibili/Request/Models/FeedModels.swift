@@ -177,3 +177,85 @@ class FavListData: Codable, Hashable {
         hasher.combine(id)
     }
 }
+
+/// 推荐流响应（原 FeedResp，随 F1 双栈合并迁入）
+struct FeedResp: Codable {
+    let items: [Items]
+
+    struct Items: DisplayData, Codable {
+        let can_play: Int?
+        let title: String
+        let param: String
+        let args: Args
+        let avatar_info: Avatar
+        let player_args: PlayerArgs?
+        let idx: Int
+        let cover: String
+        let goto: String
+        let top_rcmd_reason: String?
+        let bottom_rcmd_reason: String?
+        let desc: String?
+        let cover_left_text_1: String?
+        let cover_left_text_2: String?
+        let cover_left_text_3: String?
+        let cover_right_text: String?
+
+        enum CodingKeys: String, CodingKey {
+            case can_play, title, param, args, idx, cover, goto, top_rcmd_reason, bottom_rcmd_reason, desc, player_args
+            case cover_left_text_1, cover_left_text_2, cover_left_text_3, cover_right_text
+            case avatar_info = "avatar"
+        }
+
+        var ownerName: String {
+            return args.up_name ?? ""
+        }
+
+        var pic: URL? {
+            return URL(string: cover)
+        }
+
+        var date: String? {
+            if let top_rcmd_reason {
+                return top_rcmd_reason
+            }
+            if let bottom_rcmd_reason {
+                return bottom_rcmd_reason
+            }
+            if let desc, desc.contains("·") {
+                return desc.components(separatedBy: "·").last?.trimmingCharacters(in: .whitespaces)
+            }
+            return nil
+        }
+
+        var avatar: URL? { URL(string: avatar_info.cover ?? "") }
+        var overlay: DisplayOverlay? {
+            var leftItems = [DisplayOverlay.DisplayOverlayItem]()
+            var rightItems = [DisplayOverlay.DisplayOverlayItem]()
+            if let text = cover_left_text_1 {
+                leftItems.append(DisplayOverlay.DisplayOverlayItem(icon: "play.rectangle", text: text))
+            }
+            if let text = cover_left_text_2 {
+                leftItems.append(DisplayOverlay.DisplayOverlayItem(icon: "list.bullet.rectangle", text: text))
+            }
+            if let text = cover_right_text ?? cover_left_text_3 {
+                rightItems.append(DisplayOverlay.DisplayOverlayItem(icon: nil, text: text))
+            }
+            return DisplayOverlay(leftItems: leftItems, rightItems: rightItems)
+        }
+    }
+
+    struct Args: Codable, Hashable {
+        let up_name: String?
+    }
+
+    struct Avatar: Codable, Hashable {
+        let cover: String?
+    }
+
+    struct PlayerArgs: Codable, Hashable {
+        @LossyInt var aid: Int?
+        @LossyInt var cid: Int?
+        @LossyInt var duration: Int?
+        let type: String?
+    }
+}

@@ -9,11 +9,12 @@ import SnapKit
 import UIKit
 
 class ToViewViewController: StandardVideoCollectionViewController<ToViewData> {
-    /// 批量移除「即将播完」的条目；destructive 操作，先弹确认框。
-    /// 注意不能直接把 viewed=true 交给服务端：那样只要播过几秒就算「已观看」，会误删。
-    private lazy var removeWatchedButton: BLCustomTextButton = {
+    /// 清除服务端标记为「已看完」的条目；destructive 操作，先弹确认框。
+    /// 用官方 clear 接口（clean_type=2，与 bilibili.com/watchlater 的「清除已看完」同一调用），
+    /// 不再由客户端拉列表按进度筛选、逐条删除。
+    private lazy var clearWatchedButton: BLCustomTextButton = {
         let button = BLCustomTextButton()
-        button.title = "移除已播放"
+        button.title = "清除已看完"
         button.titleFont = .systemFont(ofSize: 30, weight: .semibold)
         button.titleColor = .white
         button.backgroundEffect = BLGlass.effect()
@@ -25,11 +26,11 @@ class ToViewViewController: StandardVideoCollectionViewController<ToViewData> {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.addSubview(removeWatchedButton)
-        removeWatchedButton.onPrimaryAction = { [weak self] _ in
-            self?.confirmRemoveWatched()
+        view.addSubview(clearWatchedButton)
+        clearWatchedButton.onPrimaryAction = { [weak self] _ in
+            self?.confirmClearWatched()
         }
-        removeWatchedButton.snp.makeConstraints { make in
+        clearWatchedButton.snp.makeConstraints { make in
             make.top.equalTo(view.safeAreaLayoutGuide.snp.top).offset(4)
             make.trailing.equalToSuperview().offset(-80)
             make.height.equalTo(72)
@@ -41,7 +42,7 @@ class ToViewViewController: StandardVideoCollectionViewController<ToViewData> {
             .filter { ($0.firstItem as? UIView) === collectionVC.view && $0.firstAttribute == .top }
             .forEach { $0.isActive = false }
         collectionVC.view.snp.makeConstraints { make in
-            make.top.equalTo(removeWatchedButton.snp.bottom).offset(8)
+            make.top.equalTo(clearWatchedButton.snp.bottom).offset(8)
         }
 
         view.addLayoutGuide(topFocusGuide)
@@ -50,18 +51,18 @@ class ToViewViewController: StandardVideoCollectionViewController<ToViewData> {
             make.top.equalTo(view.safeAreaLayoutGuide.snp.top)
             make.bottom.equalTo(collectionVC.view.snp.top)
         }
-        topFocusGuide.preferredFocusEnvironments = [removeWatchedButton]
+        topFocusGuide.preferredFocusEnvironments = [clearWatchedButton]
 
-        updateRemoveEntry()
+        updateClearEntry()
     }
 
     /// 列表为空时按钮无事可做：隐藏并停用顶部焦点引导。
     /// 否则空列表下焦点会落到这个右上角按钮上——它在这里既没有下方卡片、左侧又是头像区，
     /// 焦点进来就出不去了，左侧子 Tab 栏（收藏/追番/关注UP/历史记录）也换不过去。
-    private func updateRemoveEntry() {
+    private func updateClearEntry() {
         let isEmpty = collectionVC.displayDatas.isEmpty
-        let wasFocused = removeWatchedButton.isFocused
-        removeWatchedButton.isHidden = isEmpty
+        let wasFocused = clearWatchedButton.isFocused
+        clearWatchedButton.isHidden = isEmpty
         topFocusGuide.isEnabled = !isEmpty
         // 清空列表时焦点原本就停在这个按钮上，隐藏后要主动交还给上层（左侧子 Tab 栏）
         if isEmpty, wasFocused {
@@ -77,30 +78,30 @@ class ToViewViewController: StandardVideoCollectionViewController<ToViewData> {
 
     override func reallyReloadData() async {
         await super.reallyReloadData()
-        updateRemoveEntry()
+        updateClearEntry()
     }
 
-    private func confirmRemoveWatched() {
-        let alert = UIAlertController(title: "移除已播放",
-                                      message: "只移除已经看到 95% 以上（即将播完）的视频，看了一部分的会保留",
+    private func confirmClearWatched() {
+        let alert = UIAlertController(title: "清除已看完",
+                                      message: "将清除服务端标记为已看完的视频，清除后不再出现在稍后再看中",
                                       preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: "移除", style: .destructive) { [weak self] _ in
-            self?.removeWatched()
+        alert.addAction(UIAlertAction(title: "清除", style: .destructive) { [weak self] _ in
+            self?.clearWatched()
         })
         alert.addAction(UIAlertAction(title: NSLocalizedString("Cancel", comment: "Cancel Action"), style: .cancel))
         present(alert, animated: true)
     }
 
-    private func removeWatched() {
+    private func clearWatched() {
         Task { [weak self] in
             guard let self else { return }
             do {
-                let count = try await WebRequest.requestToViewRemoveNearlyFinished()
-                self.presentToast(count > 0 ? "已移除 \(count) 个即将播完的视频" : "没有即将播完的视频")
+                try await WebRequest.requestToViewClearWatched()
+                self.presentToast("已清除已看完的视频")
             } catch {
-                self.presentError(error, title: "移除失败")
+                self.presentError(error, title: "清除失败")
             }
-            // 中途失败也已删掉一部分，统一刷一次让列表回到真实状态
+            // 失败也可能已清掉一部分，统一刷一次让列表回到真实状态
             self.reloadData()
         }
     }
@@ -164,10 +165,6 @@ struct ToViewData: PlayableData, Codable {
     let pic: URL?
     let pubdate: Int
     let duration: Int
-    /// 观看进度（秒）。接口用 -1 表示已看完，0/缺省表示还没开始看
-    let progress: Int?
-    /// 分 P 信息。多 P 稿件里 cid 指向正在看的那一 P，而 duration 是所有 P 的总时长
-    let pages: [Page]?
     let stat: Stat?
 
     var durationString: String {
@@ -177,29 +174,6 @@ struct ToViewData: PlayableData, Codable {
     struct Stat: Codable, Hashable {
         let view: Int
         let danmaku: Int
-    }
-
-    struct Page: Codable, Hashable {
-        let cid: Int?
-        let duration: Int?
-    }
-
-    /// 进度对应的时长：多 P 稿件按当前这一 P 算，缺 pages 时退回全片总时长
-    private var progressDuration: Int {
-        if let page = pages?.first(where: { $0.cid == cid }), let pageDuration = page.duration, pageDuration > 0 {
-            return pageDuration
-        }
-        return duration
-    }
-
-    /// 即将播完：服务端标记已看完（progress = -1），或已看至 95% 以上。
-    /// 只播了一点点的条目必须保留——服务端 viewed=true 的判定宽得多，那是「播过」不是「播完」。
-    var isNearlyFinished: Bool {
-        guard let progress else { return false }
-        if progress < 0 { return true }
-        let total = progressDuration
-        guard progress > 0, total > 0 else { return false }
-        return Double(progress) >= Double(total) * 0.95
     }
 
     var ownerName: String {
@@ -241,16 +215,15 @@ extension WebRequest {
                               parameters: ["aid": aid, "csrf": csrf])
     }
 
-    /// 清理稍后再看里「即将播完」的条目，返回删掉的条数。
-    /// 不能用 del 的 viewed=true：那个口径是「播过」，刚看几秒的也会一起删；
-    /// 这里拉一次列表按进度自己筛，再逐条删（del 一次只收一个 aid，没有批量参数）。
-    /// 番剧/影视条目 aid 为 0，按 aid 删不掉，跳过。
-    static func requestToViewRemoveNearlyFinished() async throws -> Int {
-        let targets = try await requestToView().filter { $0.aid > 0 && $0.isNearlyFinished }
-        for target in targets {
-            try await requestToViewDel(aid: target.aid)
+    /// 清除已看完：官方 clear 接口，clean_type=2（ALL=0 / 失效=1 / 已看完=2）。
+    /// 与 bilibili.com/watchlater 「清除已看完」同一调用；由服务端判定，客户端不再按进度筛选。
+    static func requestToViewClearWatched() async throws {
+        guard CookieHandler.shared.csrf() != nil else {
+            throw RequestError.statusFail(code: -1, message: "登录状态异常，请重新扫码登录")
         }
-        return targets.count
+        try await requestVoid(method: .post,
+                              url: EndPoint.toViewClear,
+                              parameters: ["clean_type": 2])
     }
 
     /// 当前 aid 是否已在稍后再看列表中（详情页按钮状态回填；查询失败按不在列表处理）

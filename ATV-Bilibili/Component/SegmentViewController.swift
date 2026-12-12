@@ -68,7 +68,6 @@ class SegmentViewController: UIViewController, BLTabBarContentVCProtocol, ChildC
             make.left.right.bottom.equalToSuperview()
         }
 
-        // Load initial view controller
         if !categories.isEmpty {
             setViewController(vc: categories[0].contentVC)
         }

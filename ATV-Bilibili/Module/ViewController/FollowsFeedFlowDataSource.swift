@@ -31,7 +31,7 @@ final class FollowsFeedFlowDataSource: FeedFlowDataSource {
     let autoReloadInterval: TimeInterval? = 60 * 60
 
     var reloadToken: String {
-        "\(ApiRequest.getToken()?.mid ?? 0)"
+        "\(WebRequest.getToken()?.mid ?? 0)"
     }
 
     private var lastOffset = ""

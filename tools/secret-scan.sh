@@ -1,4 +1,5 @@
 #!/bin/sh
+# 母本：workspace-rules/tools/secret-scan.sh（跨仓同源登记，2026-11-28）。本仓为 CI 副本；改动需同步母本与全部副本——清单见 workspace-rules/脚本索引.md「跨仓工具副本登记」节。
 # 仓库级 secret / PII 扫描：只扫 git 跟踪文件，零依赖、不联网。
 #
 # 设计约束（GMP 的教训）：**扫描器不得排除自身**。
@@ -11,7 +12,8 @@
 #   SCAN_PROFILE=pii sh tools/secret-scan.sh     # 追加内网地址 / 个人标识（公开仓用）
 set -eu
 
-ROOT=$(cd "$(dirname "$0")/.." && pwd)
+# SCAN_ROOT：从别的仓调用母本时显式传入那个仓的根（钩子用 git rev-parse --show-toplevel）。
+ROOT="${SCAN_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}"
 cd "$ROOT"
 
 git rev-parse --is-inside-work-tree >/dev/null 2>&1 || {
@@ -37,9 +39,8 @@ if [ "${SCAN_PROFILE:-secrets}" = "pii" ]; then
   # 公开仓才查：私有仓里出现内网地址、本机路径是正常的，公开仓里出现就是泄露。
   # 路径规则的字面量拆成变量再拼：否则规则文件自己就命中自己（扫描器不得自我豁免，
   # 所以也不能靠排除 scripts/ 来绕过这个问题）。
-  # user_prefix 还得拆字拼：字面量直写本机家目录前缀，会让导出公共版的终检
-  # （本机路径敏感词）命中本脚本自身——同一个理由，下面两条个人标识词也是拆字拼的。
   home_prefix='/Volumes/'
+  # 字面量拆开拼：否则导出公共版的终检会命中扫描器自身（同 ATV 仓 2026-11-14 的修法）。
   user_prefix="$(printf '/%s' 'Users/')"
   {
     printf '%s\n' '[a-z0-9][a-z0-9-]*\.ts\.net'
@@ -82,6 +83,17 @@ if [ "$status" -eq 0 ]; then
   printf '%s\n' "$HITS" | sed 's/^/    /' >&2
   echo "  确认是误报就把该行改成明确的占位符（<redacted> / \${VAR}），不要加白名单。" >&2
   exit 1
+fi
+
+# 可选：第一方文件里出现真实 Team ID 形态（默认关；ATV/ZenPlayer 的 pre-push/CI 用 SCAN_TEAM_ID=1 开启）。
+# Vendor/ 是上游第三方源码，其中示例工程带着上游作者自己的 Team ID，本仓既不该改也无从治理。
+if [ "${SCAN_TEAM_ID:-0}" = "1" ]; then
+  TEAM_HITS=$(git grep -nIE 'DEVELOPMENT_TEAM[[:space:]]*[:=][[:space:]]*"?[A-Z0-9]{10}"?|(ZEN_TEAM_ID|ZEN_TEAM)[[:space:]]*[:=][[:space:]]*"?[A-Z0-9]{10}"?' -- ':(exclude)Vendor/' 2>/dev/null || true)
+  if [ -n "$TEAM_HITS" ]; then
+    echo "✗ 第一方文件出现真实 Team ID 形态（应走 App/Local.xcconfig / local.env）：" >&2
+    printf '%s\n' "$TEAM_HITS" | sed 's/^/    /' >&2
+    exit 1
+  fi
 fi
 
 echo "✓ secret 扫描通过（profile=${SCAN_PROFILE:-secrets}）"

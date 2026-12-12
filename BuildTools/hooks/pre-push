@@ -1,80 +1,15 @@
 #!/bin/bash
-# ATV-Bilibili pre-push 回归钩子：push 前跑一遍全量单测，失败即拒推。
+# ATV-Bilibili pre-push 回归钩子：push 前跑全量单测，失败即拒推。
 #
+# 测试设备、收尾和 DerivedData 规则统一在 tools/test.sh；本钩子只负责在
+# push 场景调用它，避免 pre-push 与日常测试各维护一套模拟器 cleanup。
 # 启用（每个工作副本各设一次；钩子文件本身不进 .git/hooks）：
 #   git config core.hooksPath BuildTools/hooks
-# CI 门禁（2026-11-21 调整）：push/PR 只跑廉价 secret-scan；全量 tvOS 构建只在
-# 手动派发/打 v* tag 时发车 —— self-hosted runner 的 macOS 构建与本机会话互斥
-# （根 AGENTS.md 硬约束 1），11-13/11-14/11-19 三次 CI 失败全是碰撞，不是代码问题。
-# 推送前的全量单测由本钩子承担（约 40–60s）。
 set -e
 
-# 测试设备固定为 local.env 的 ATV_TEST_SIMULATOR_ID（UDID），设备不存在或不可用
-# 就直接拒推：不再按 "Apple TV" 名字匹配、也不再优先挑 Booted。那种写法谁开着就用谁，
-# 测试会静默跑在同型号的另一台设备上（本机同时有 Apple TV 4K 与 Zen-Libass-Test）。
 ROOT="$(git rev-parse --show-toplevel 2>/dev/null || echo .)"
 cd "$ROOT"
-. ./atv-env.sh
-atv_env_load || exit 1
-if ! atv_require ATV_TEST_SIMULATOR_ID "tvOS 测试模拟器的 UDID"; then
-  echo "  修复: 在 $(atv_env_path) 里补一行 ATV_TEST_SIMULATOR_ID=\"<UDID>\"" >&2
-  echo "  UDID 查法: xcrun simctl list devices" >&2
-  exit 1
-fi
-SIMULATOR_ID="$ATV_TEST_SIMULATOR_ID"
 
-# 校验 UDID 真实存在且可用；失败即拒推，不挑别的设备顶上。
-if ! SIM_JSON=$(xcrun simctl list -j devices available 2>/dev/null); then
-  echo "[pre-push] xcrun simctl list -j devices available 执行失败，无法校验测试设备，拒绝推送" >&2
-  exit 1
-fi
-if ! SIM_NAME=$(printf '%s' "$SIM_JSON" | ATV_UDID="$SIMULATOR_ID" python3 -c '
-import json, os, sys
-want = os.environ["ATV_UDID"].strip().upper()
-for devices in json.load(sys.stdin)["devices"].values():
-    for dev in devices:
-        if dev["udid"].upper() == want:
-            print(dev["name"])
-            sys.exit(0)
-sys.exit(1)
-'); then
-  echo "[pre-push] 测试设备 UDID 不可用：$SIMULATOR_ID" >&2
-  echo "  它必须出现在 \`xcrun simctl list devices available\` 里（设备被删、或绑定的 runtime 缺失都会这样）" >&2
-  echo "  修复: 在 $(atv_env_path) 里把 ATV_TEST_SIMULATOR_ID 改成正确的 tvOS 模拟器 UDID" >&2
-  echo "  UDID 查法: xcrun simctl list devices" >&2
-  echo "  已拒绝推送：不会回退到别的设备（回退会让测试静默跑错地方）。" >&2
-  exit 1
-fi
-
-echo "[pre-push] 运行 ATV-BilibiliTests（${SIM_NAME} / tvOS 模拟器 ${SIMULATOR_ID}）..."
-# 构建产物默认放仓内 .build/（相对仓库根，仍在运行时所在的外置卷上），与 CI workflow
-# 的 .build/DerivedData 同一落点风格。为什么不用本机卷的 cache 绝对路径：
-# 公开仓 CI 的 secret-scan 按 pii 口径禁本机绝对路径字面量（卷名、用户目录），
-# 导出内容里不能带（2026-11-21 镜像仓 718 被 CI 拦下）；且本文件无扩展名，
-# 导出脚本的 SANITIZE 按扩展名过滤根本洗不到它 —— 本机路径只能从源头不写。
-# 写注释也一样：解释原因时别把那类路径字面量抄进来，终检的金丝雀会命中。
-# 单测宿主挂起的真实前提是内置盘余额不足 / 长时间 Time Machine 备份在跑
-# （2026-11-11 A/B 已排除「外置卷导致卡在 open」的旧因果）；仍复用已有 SPM 缓存
-# 避免重新联网解析。
-TEST_DD="${ATV_TEST_DERIVED_DATA:-.build/DerivedData-ATV-Bilibili}"
-SPM_CACHE="${ATV_TEST_SPM_CACHE:-}"
-DD_ROOT="$HOME/Library/Developer/Xcode/DerivedData"
-if [ -L "$DD_ROOT" ]; then DD_ROOT=$(readlink "$DD_ROOT"); fi
-if [ -z "$SPM_CACHE" ] && [ -d "$DD_ROOT" ]; then
-  SPM_CACHE=$(find "$DD_ROOT" -maxdepth 2 -type d -name SourcePackages 2>/dev/null | grep -m1 'ATV-Bilibili-' || true)
-fi
-EXTRA_ARGS=""
-if [ -n "$SPM_CACHE" ] && [ -d "$SPM_CACHE" ]; then
-  EXTRA_ARGS="-clonedSourcePackagesDirPath $SPM_CACHE -disableAutomaticPackageResolution"
-fi
-
-xcodebuild test \
-  -project ATV-Bilibili.xcodeproj \
-  -scheme ATV-Bilibili \
-  -destination "platform=tvOS Simulator,id=${SIMULATOR_ID}" \
-  -destination-timeout 60 \
-  -derivedDataPath "$TEST_DD" \
-  $EXTRA_ARGS \
-  -quiet
-
+echo "[pre-push] 运行 ATV-BilibiliTests（入口：tools/test.sh）..."
+bash tools/test.sh --quiet
 echo "[pre-push] 单测通过，允许推送"

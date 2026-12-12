@@ -38,6 +38,14 @@ extension BVideoPlayPlugin {
             disarmStartupWatchdog()
             disarmStallRecoveryWatchdog()
             stallRecoveryAttempts = 0
+            // 卡顿期间挂起的网络恢复：等看门狗结束、播放恢复后再执行，
+            // 避免 seek 自救与重建播放器同时进行。先清标记，防止连续 .playing 重复起任务。
+            if pendingNetworkRecovery {
+                pendingNetworkRecovery = false
+                Task { @MainActor [weak self] in
+                    await self?.recoverFromRepeatedStalls()
+                }
+            }
         case .waitingToPlayAtSpecifiedRate:
             // 媒体未 ready 的等待属于正常起播过程，交给 startupWatchdog；
             // ready 之后还长期 waiting，且此前已经出过画面，才是 seek/取流被卡住
@@ -84,10 +92,19 @@ extension BVideoPlayPlugin {
 
         stallRecoveryAttempts += 1
         guard stallRecoveryAttempts <= 2 else {
-            // 同一位置连按两次都起不来，交给换编码的原有自救链路
+            // 同一位置连按两次都起不来：缓冲已耗尽说明是网络吞吐不足，换编码救不了，
+            // 先走换源/降档；缓冲还在（只是 seek 卡住）才按解码问题换编码。
             stallRecoveryAttempts = 0
-            Logger.info("[stall] 重试当前位置无效，交给换编码")
-            Task { await self.attemptCodecFailover(reason: "播放卡死") }
+            let buffered = bufferedSeconds(of: item)
+            if buffered < 2 {
+                Logger.info("[stall] 重试当前位置无效且缓冲耗尽（\(String(format: "%.1f", buffered))s），转网络恢复")
+                Task { @MainActor [weak self] in
+                    await self?.recoverFromRepeatedStalls(force: true)
+                }
+            } else {
+                Logger.info("[stall] 重试当前位置无效，交给换编码")
+                Task { await self.attemptCodecFailover(reason: "播放卡死") }
+            }
             return
         }
 
@@ -175,6 +192,7 @@ extension BVideoPlayPlugin {
         defer { isCodecFailingOver = false }
         lastCodecSwitchAt = Date()
         stallUnhealthyStreak = 0
+        pendingNetworkRecovery = false
         let target = playData.videoPlayURLInfo.dash.video[targetIndex]
         Logger.info("[failover] \(reason)：切换编码 \(current.codecs) -> \(target.codecs) (画质 \(current.id))")
 
@@ -214,6 +232,9 @@ extension BVideoPlayPlugin {
             } else {
                 playerVC?.player?.pause()
             }
+            // 新编码 = 新流，旧的卡顿事件不再代表当前状态
+            stallEventCount = 0
+            stallEventWindowStart = nil
         } catch is CancellationError {
             return
         } catch {

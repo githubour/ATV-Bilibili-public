@@ -266,6 +266,7 @@ class BilibiliVideoResourceLoaderDelegate: NSObject, AVAssetResourceLoaderDelega
         // 添加所有 CDN 节点的 URL，让 AVPlayer 自动选择最快的
         // 这样可以解决单个 CDN 节点速度慢的问题
         for video in videos {
+            Logger.info("[hls] select qn=\(video.id) codec=\(video.codecs) bw=\(video.bandwidth) size=\(video.width ?? 0)x\(video.height ?? 0) fps=\(video.frame_rate ?? "nil") urls=\(video.playableURLs.count)")
             for url in video.playableURLs {
                 addVideoPlayBackInfo(info: video, url: url, duration: info.dash.duration)
             }
@@ -311,12 +312,10 @@ class BilibiliVideoResourceLoaderDelegate: NSObject, AVAssetResourceLoaderDelega
 
         masterPlaylist.append("\n#EXT-X-ENDLIST\n")
 
-        // 清单里带签名 CDN URL：只在 DEBUG 输出，Release 不把 token/签名写进可导出的日志文件。
-        #if DEBUG
-            Logger.debug("masterPlaylist: \(masterPlaylist)")
-        #else
-            Logger.info("masterPlaylist built: variants=\(videoInfo.count) chars=\(masterPlaylist.count)")
-        #endif
+        // master 清单里只有 atv:// 自定义 scheme（CDN 签名 URL 到 getVideoPlayList 阶段才拼接），
+        // 不含 token，Release 也可整体落盘；排障时直接看这里就能核对 variant/音轨/字幕声明。
+        Logger.info("[hls] master playlist:\n\(masterPlaylist)")
+        Logger.info("[hls] masterPlaylist built: variants=\(videoInfo.count) chars=\(masterPlaylist.count)")
     }
 
     func prewarmPrimaryVideoIndex() async {

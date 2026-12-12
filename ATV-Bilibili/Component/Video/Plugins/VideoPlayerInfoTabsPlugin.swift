@@ -95,7 +95,7 @@ final class VideoPlayerInfoTabsPlugin: NSObject, CommonPlayerPlugin {
         uploaderLoadTask = Task { [weak self] in
             guard let self else { return }
             do {
-                let records = try await ApiRequest.requestUpSpaceVideo(mid: self.ownerMid, lastAid: nil, pageSize: 18)
+                let records = try await WebRequest.requestUpSpaceVideo(mid: self.ownerMid, lastAid: nil, pageSize: 18)
                 guard !Task.isCancelled else { return }
 
                 var seenAids = Set<Int>()

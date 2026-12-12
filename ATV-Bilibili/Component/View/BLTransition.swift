@@ -50,12 +50,17 @@ class BLTransitionAnimator: NSObject, UIViewControllerAnimatedTransitioning {
     func animateTransition(using transitionContext: UIViewControllerContextTransitioning) {
         let container = transitionContext.containerView
 
-        guard let toView = transitionContext.view(forKey: .to),
-              let fromView = transitionContext.view(forKey: .from)
+        // fromView 可能为 nil：已有全屏模态时再叠模态，UIKit 会为新转场开独立容器、不提供下层视图
+        // （Top Shelf 点海报时台上还开着详情页就是这种）。不能因此放弃整场转场——那样新页面不会
+        // 进容器、presenter 视图又已被 shouldRemovePresentersView 移除，屏幕上只剩窗口底色（整屏黑）。
+        guard let toView = transitionContext.view(forKey: .to)
+            ?? transitionContext.viewController(forKey: .to)?.view
         else {
-            transitionContext.completeTransition(true)
+            transitionContext.completeTransition(!transitionContext.transitionWasCancelled)
             return
         }
+        // 下层视图只用于淡出遮罩，缺失时跳过该效果，新页面照常浮现
+        let fromView = transitionContext.view(forKey: .from)
 
         if presenting {
             container.addSubview(toView)
@@ -70,13 +75,18 @@ class BLTransitionAnimator: NSObject, UIViewControllerAnimatedTransitioning {
             ) {
                 toView.alpha = 1
                 toView.transform = CGAffineTransformIdentity
-                fromView.alpha = 0.35
+                fromView?.alpha = 0.35
             } completion: { _ in
-                fromView.alpha = 1
+                fromView?.alpha = 1
                 transitionContext.completeTransition(!transitionContext.transitionWasCancelled)
             }
         } else {
             container.insertSubview(toView, at: 0)
+            guard let fromView else {
+                // 关闭时没有下层动画对象：直接把 presenter 交还窗口，避免黑屏
+                transitionContext.completeTransition(!transitionContext.transitionWasCancelled)
+                return
+            }
             toView.alpha = 0.35
             UIView.animate(
                 withDuration: transitionDuration(using: transitionContext),

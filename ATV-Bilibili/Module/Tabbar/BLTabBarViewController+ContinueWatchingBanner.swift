@@ -21,7 +21,7 @@ extension BLTabBarViewController {
             return
         }
         continueBannerShown = true
-        guard Settings.continuePlay, ApiRequest.isLogin() else {
+        guard Settings.continuePlay, WebRequest.isLogin() else {
             showPlayPauseHintIfNeeded()
             return
         }

@@ -33,6 +33,7 @@ final class SettingsKeyContractTests: XCTestCase {
         "Settings.tabBarPlacement.favoriteToPersonalMigrated",
         "VideoDanmuFilter.filters", "VideoDanmuFilter.localFilters", "VideoDanmuFilter.lastUpdate",
         "Settings.multiCDNEnabled",
+        "Settings.autoQualityDowngrade",
     ]
 
     func test_settingsKeyRawValuesAreFrozen() {

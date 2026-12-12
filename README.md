@@ -159,7 +159,7 @@ ATV-Bilibili/    主 App。Component/ 复用子系统（播放器容器与插件
                  内容页、DLNA）；Request/ 网络层与 WBI 签名；Vendor/ DanmakuKit 弹幕引擎
 TopShelf/        Top Shelf 扩展 target
 protos/          弹幕 Protobuf 定义与重新生成说明
-BuildTools/      构建期工具（SwiftFormat）
+BuildTools/      本地 pre-push 钩子（SwiftFormat 构建阶段已于 2026-11-28 删除）
 装机.command      一键真机构建安装
 ```
 

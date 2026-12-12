@@ -36,7 +36,7 @@ struct Replys: Codable, Hashable {
             struct Picture: Codable, Hashable {
                 let img_src: String
                 /// 原始图片尺寸（B 站部分接口返回）。仅用于布局前预估宽高比、减少首屏跳动；
-                /// 缺失时以 Kingfisher 加载后的真实尺寸为准（见 MainReplyCell），不是唯一依据。
+                /// 缺失时以 Kingfisher 加载后的真实尺寸为准（见 ReplyCell），不是唯一依据。
                 let img_width: Int?
                 let img_height: Int?
             }

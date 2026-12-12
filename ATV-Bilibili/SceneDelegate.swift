@@ -18,14 +18,14 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         window.backgroundColor = UIColor(white: 0.06, alpha: 1)
         self.window = window
 
-        if ApiRequest.isLogin() {
-            if let expireDate = ApiRequest.getToken()?.expireDate {
+        if WebRequest.isLogin() {
+            if let expireDate = WebRequest.getToken()?.expireDate {
                 let now = Date()
                 if expireDate.timeIntervalSince(now) < 60 * 60 * 30 {
-                    Task { await ApiRequest.refreshToken() }
+                    Task { await WebRequest.refreshToken() }
                 }
             } else {
-                Task { await ApiRequest.refreshToken() }
+                Task { await WebRequest.refreshToken() }
             }
             window.rootViewController = BLTabBarViewController()
         } else {
@@ -50,7 +50,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     private func handleOpenURLContexts(_ contexts: Set<UIOpenURLContext>) {
         guard let url = contexts.first?.url,
               url.scheme == "bilibilitv",
-              ApiRequest.isLogin(),
+              WebRequest.isLogin(),
               url.host == "video" || url.host == "play"
         else { return }
 

@@ -20,11 +20,19 @@ set -o pipefail
 #  返回码: 0 成功 / 1 失败（由调用方透传成自己的退出码）
 #
 #  ⚠ 这里的输出是契约，不要随意改：
-#    · 签名自动续签.sh 会在整个脚本输出里 grep "BUILD SUCCEEDED" 判定构建是否成功，
+#    · 本机-自签续签.sh 会在整个脚本输出里 grep "BUILD SUCCEEDED" 判定构建是否成功，
 #      并 grep 设备不可达特征串（休眠/离线）判断值不值得下个周期重试
 #    · 构建成功后由本脚本显式 echo "BUILD SUCCEEDED"，不依赖 xcodebuild 输出
 #      恰好落在 `tail -30` 窗口内；失败时不打印该标记，失败文案保持原样
+#    · 每台设备的安装结果发一行 "RENEW_DEVICE_RESULT <bundle> <udid> <ok|fail|offline>"，
+#      续签脚本据此写逐设备状态（导航页状态卡按设备展示）。设备定位失败 = offline
 # ============================================
+
+# 逐设备安装结果行（续签脚本 grep 用）；ATV_BUNDLE_ID 未设（中性兜底入口）时跳过
+emit_device_result() { # $1=ok|fail|offline
+  [ -n "${ATV_BUNDLE_ID:-}" ] || return 0
+  echo "RENEW_DEVICE_RESULT $ATV_BUNDLE_ID $udid $1"
+}
 
 atv_install() {
   local root
@@ -49,6 +57,7 @@ atv_install() {
   local dev_state
   dev_state=$(xcrun devicectl device info details --device "$udid" 2>/dev/null | grep -m1 "Device State" | sed 's/.*: //')
   [ -n "$dev_state" ] || {
+    emit_device_result offline
     echo "✗ 没找到 Apple TV。请确认:"
     echo "  1. Apple TV 与本机在同一局域网（同一 WiFi 网段）"
     echo "  2. 电视已唤醒 —— 待机状态无法安装"
@@ -64,11 +73,11 @@ atv_install() {
 
   echo "▶ ${tag}构建（Release，用 Xcode 里已登录的 Apple ID 自动签名）..."
   # tee 全量日志到固定文件：xcodebuild 真正的报错常在 tail -30 之外，失败时只看最后 30 行经常不够定位。
-  # 注意输出契约：签名自动续签.sh 会 grep 本段输出里的 "BUILD SUCCEEDED" 与设备不可达特征串；
+  # 注意输出契约：本机-自签续签.sh 会 grep 本段输出里的 "BUILD SUCCEEDED" 与设备不可达特征串；
   # 成功标记在管道之后由本函数显式打印，不靠 tail 窗口，失败文案也只追加不改写。
   local log="$HOME/Library/Logs/atv-bilibili-build.log"
   mkdir -p "$(dirname "$log")"
-  # swifter 按 branch 钉住，默认解析每次都联网 fetch；外网不通时靠这两个参数强制走 Package.resolved + 本地缓存
+  # swifter 按 revision（commit）钉住，默认解析每次都联网 fetch；外网不通时靠这两个参数强制走 Package.resolved + 本地缓存
   xcodebuild -project ATV-Bilibili.xcodeproj \
     -scheme ATV-Bilibili \
     -configuration Release \
@@ -94,11 +103,13 @@ atv_install() {
 
   echo "▶ ${tag}安装到 Apple TV..."
   xcrun devicectl device install app --device "$udid" "$app" || {
+    emit_device_result fail
     echo "✗ 安装失败。常见原因:"
     echo "  - 描述文件过期且 Xcode 未登录 Apple ID（打开 Xcode→Settings→Accounts 检查）"
     echo "  - Apple TV 弹出了信任确认，请看电视屏幕点「信任」"
     return 1
   }
+  emit_device_result ok
 
   echo
   echo "✓ ${tag}完成！主屏上的「${ATV_DISPLAY_NAME:-哔哩哔哩}」已更新。"

@@ -50,7 +50,7 @@ enum CDNDiagnostics {
         config.timeoutIntervalForRequest = 10
         config.timeoutIntervalForResource = 15
         config.headers = HTTPHeaders(["User-Agent": Keys.userAgent])
-        return Session(configuration: config)
+        return Session(configuration: config, delegate: SingleMetricsSessionDelegate())
     }()
 
     private static let quickSession: Session = {
@@ -59,7 +59,7 @@ enum CDNDiagnostics {
         config.timeoutIntervalForRequest = 2
         config.timeoutIntervalForResource = 3
         config.headers = HTTPHeaders(["User-Agent": Keys.userAgent])
-        return Session(configuration: config)
+        return Session(configuration: config, delegate: SingleMetricsSessionDelegate())
     }()
 
     /// 逐个实测所有候选，返回原始结果供调用方自行判断（如运行时健康检测比较吞吐）。

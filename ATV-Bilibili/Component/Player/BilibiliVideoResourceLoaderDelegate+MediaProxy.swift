@@ -61,6 +61,7 @@ extension BilibiliVideoResourceLoaderDelegate {
                 reportError(loadingRequest, withErrorCode: badRequestErrorCode)
                 return
             }
+            Logger.info("[hls] dash playlist request index=\(index)/\(videoInfo.count)")
             let info = videoInfo[index]
             Task {
                 report(loadingRequest, content: await getVideoPlayList(info: info))
@@ -171,6 +172,7 @@ extension BilibiliVideoResourceLoaderDelegate {
             return HttpResponse.notFound(nil)
         }
         let method = req.method.uppercased()
+        Logger.info("[diag] proxy \(method) id=\(mediaID) range=\(req.headers["range"] ?? "-") total=\(entry.totalLength.map(String.init) ?? "-")")
         if method == "HEAD" {
             // 返回与当前可用元信息一致的头，不传 body
             let headers = MediaRangeResponseHeaders.head(totalLength: entry.totalLength)

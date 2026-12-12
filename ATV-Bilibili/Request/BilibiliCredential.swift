@@ -5,7 +5,7 @@
 //  B 站 App 接口凭据（appkey / appsec）。
 //
 //  来源：这两个值是 B 站**公开 TV 客户端**的固定凭据 —— 随客户端分发、写在客户端里，
-//  不是用户账号密钥，也不是本项目新增的 secret。原实现直接硬编码在 ApiRequest.swift，
+//  不是用户账号密钥，也不是本项目新增的 secret。原实现直接硬编码在请求层，
 //  现在改成「配置优先、缺省回落」：
 //    1) 先读 Info.plist 的 BilibiliAppKey / BilibiliAppSecret
 //       （值由构建变量 \$(BILIBILI_APPKEY) / \$(BILIBILI_APPSECRET) 注入，
@@ -17,7 +17,7 @@
 import Foundation
 
 enum BilibiliCredential {
-    /// B 站公开 TV 端客户端的 appkey（= 原 ApiRequest.swift 第 21 行的值，行为不变）
+    /// B 站公开 TV 端客户端的 appkey（= 原请求层硬编码值，行为不变）
     static let publicAppKey = "5ae412b53418aac5"
     /// 与 publicAppKey 配套的 appsec，只参与请求签名
     static let publicAppSecret = "5b9cf6c9786efd204dcf0c1ce2d08436"

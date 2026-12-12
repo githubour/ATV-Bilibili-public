@@ -21,27 +21,10 @@ extension WebRequest {
         try await requestVoid(method: .post, url: EndPoint.relationModify, parameters: ["fid": mid, "act": block ? 5 : 6, "re_src": 14])
     }
 
-    struct UpSpaceInfo: Codable, Hashable {
-        let name: String
-        let sign: String
-        let face: URL?
-        let is_followed: Bool
-        let is_risk: Bool
-    }
-
     static func requestUpSpaceInfo(mid: Int) async throws -> UpSpaceInfo {
         let param: Parameters = ["mid": mid]
         let resp: UpSpaceInfo = try await request(method: .get, url: EndPoint.spaceAccInfo, parameters: param)
         return resp
-    }
-
-    struct UpSpaceRelation: Codable, Hashable {
-        // 0：未关注 1：悄悄关注（已弃用）2：已关注 6：已互粉 128：已拉黑
-        let attribute: Int
-
-        var is_blocked: Bool {
-            return attribute == 128
-        }
     }
 
     static func requestUpSpaceRelation(mid: Int) async throws -> UpSpaceRelation {
@@ -94,12 +77,6 @@ extension WebRequest {
         CookieHandler.shared.removeCookie()
     }
 
-    struct NavInfo: Codable {
-        let mid: Int
-        let uname: String
-        let face: String
-    }
-
     static func requestLoginInfo(accessKey: String? = nil) async throws -> NavInfo {
         var parameters: [String: Any] = [:]
         if let accessKey {
@@ -109,6 +86,6 @@ extension WebRequest {
     }
 }
 
-extension WebRequest.UpSpaceInfo: AvatarProviding {
+extension UpSpaceInfo: AvatarProviding {
     var avatar: URL? { face }
 }

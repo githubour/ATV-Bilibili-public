@@ -33,6 +33,22 @@ extension WebRequest {
         return res
     }
 
+    /// App 端番剧摘要（原 ApiRequest.requestBangumiInfo）：响应在 data 而非 result，
+    /// 字段也只有标题/简介/评分，没有 episodes —— 与上面的 web 端是两个真实端点，不能互相替代。
+    static func requestAppBangumiSummary(epid: Int) async throws -> BangumiSeasonSummary {
+        let info: BangumiSeasonSummary = try await request(url: EndPoint.appSeason,
+                                                           parameters: ["ep_id": "\(epid)"],
+                                                           signing: .appKey)
+        return info
+    }
+
+    static func requestAppBangumiSummary(seasonID: Int) async throws -> BangumiSeasonSummary {
+        let info: BangumiSeasonSummary = try await request(url: EndPoint.appSeason,
+                                                           parameters: ["season_id": "\(seasonID)"],
+                                                           signing: .appKey)
+        return info
+    }
+
     static func requestBangumiSeasonView(epid: Int) async throws -> BangumiSeasonView {
         let info: BangumiSeasonView = try await request(url: EndPoint.bangumiSeason, parameters: ["ep_id": epid], dataObj: "result")
         return info
@@ -60,7 +76,7 @@ extension WebRequest {
     }
 
     static func requestFavVideosList() async throws -> [FavListData] {
-        guard let mid = ApiRequest.getToken()?.mid else { return [] }
+        guard let mid = WebRequest.getToken()?.mid else { return [] }
         let res: FavListResp = try await request(method: .get, url: EndPoint.favList, parameters: ["up_mid": mid])
         return res.list.map {
             $0.createBySelf = true
@@ -74,7 +90,7 @@ extension WebRequest {
     }
 
     static func requestFavFolderCollectedList() async throws -> [FavListData] {
-        guard let mid = ApiRequest.getToken()?.mid else { return [] }
+        guard let mid = WebRequest.getToken()?.mid else { return [] }
         let res: FavListResp = try await request(method: .get, url: EndPoint.favFolderCollectedList, parameters: ["up_mid": mid, "pn": 1, "ps": 100, "platform": "web"])
         return res.list
     }
@@ -312,11 +328,11 @@ extension WebRequest {
         // 必须写成精确域名或 `.bilibili.com` 子域，`evilbilibili.com` 不能命中。
         let normalizedHost = serverHost.lowercased()
         if normalizedHost == "bilibili.com" || normalizedHost.hasSuffix(".bilibili.com"),
-           let access_key = ApiRequest.getToken()?.accessToken
+           let access_key = WebRequest.getToken()?.accessToken
         {
             parameters["access_key"] = access_key
         }
-        parameters["appkey"] = ApiRequest.appkey
+        parameters["appkey"] = BilibiliCredential.appKey
         parameters["local_id"] = 0
         parameters["mobi_app"] = "android"
 
@@ -369,5 +385,18 @@ extension WebRequest {
 
     static func requestDanmakuList(cid: Int, segmentIdx: Int) async throws -> DmSegMobileReply {
         try await requestPB(url: EndPoint.danmakuList, parameters: ["type": 1, "oid": cid, "segment_index": segmentIdx])
+    }
+
+    static func requestUpSpaceVideo(mid: Int, lastAid: Int?, pageSize: Int = 20, order: String = "pubdate") async throws -> [UpSpaceListData] {
+        struct Resp: Codable {
+            let item: [UpSpaceListData]
+        }
+
+        var param: Parameters = ["vmid": mid, "ps": pageSize, "actionKey": "appkey", "disable_rcmd": 0, "fnval": 976, "fnver": 0, "force_host": 0, "fourk": 1, "order": order, "player_net": 1, "qn": 120]
+        if let lastAid {
+            param["aid"] = lastAid
+        }
+        let resp: Resp = try await request(url: EndPoint.upSpaceArchive, parameters: param, signing: .appKey)
+        return resp.item
     }
 }

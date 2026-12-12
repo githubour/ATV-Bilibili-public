@@ -143,7 +143,7 @@ class UpCell: BLMotionCollectionViewCell {
 
 extension WebRequest {
     static func requestFollowing(page: Int) async throws -> [FollowingUser] {
-        guard let mid = ApiRequest.getToken()?.mid else { return [] }
+        guard let mid = WebRequest.getToken()?.mid else { return [] }
         struct Resp: Codable {
             let list: [FollowingUser]
         }

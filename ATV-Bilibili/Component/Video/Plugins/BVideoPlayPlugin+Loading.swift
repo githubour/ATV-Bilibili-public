@@ -20,6 +20,13 @@ extension BVideoPlayPlugin {
     {
         acceleratedRecoveryAttempts = 0
         acceleratedWaitingSince = nil
+        // 新视频 = 新会话：卡顿事件、自动降档配额与用户手选画质标记全部归零
+        stallEventCount = 0
+        stallEventWindowStart = nil
+        pendingNetworkRecovery = false
+        autoDowngradeCount = 0
+        lastAutoDowngradeAt = nil
+        didUserSelectQuality = false
         transportMode = Settings.multiCDNEnabled ? .accelerated : .direct
         let generation = beginLoadGeneration()
         loadTask = Task { @MainActor [weak self] in

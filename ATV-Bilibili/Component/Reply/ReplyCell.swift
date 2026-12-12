@@ -16,27 +16,84 @@ fileprivate final class ReplyGlassBackgroundView: UIVisualEffectView {
     }
 }
 
+/// 评论卡：三处共用同一实现——详情页网格卡（紧凑、固定尺寸、3 行截断）、
+/// 楼中楼主评论（大字号 + 图片 + 操作行）、楼中楼子评论（紧凑、完整撑高）。
+/// 只有一套布局与一套自撑高测量，避免出现「修了一个场景、漏了另一个」。
 final class ReplyCell: BLMotionCollectionViewCell {
+    struct JumpItem {
+        let title: String
+        let bvid: String
+    }
+
+    /// compact：网格卡与子评论；detail：楼中楼主评论（大字号、支持图片/操作行）
+    enum Style {
+        case compact
+        case detail
+    }
+
+    private struct Metrics {
+        let insets: UIEdgeInsets
+        let spacing: CGFloat
+        let nameFontSize: CGFloat
+        let metaFontSize: CGFloat
+        let contentFontSize: CGFloat
+        let likeIconSize: CGFloat
+    }
+
+    private static let compactMetrics = Metrics(
+        insets: UIEdgeInsets(top: 36, left: 36, bottom: 32, right: 36),
+        spacing: 20,
+        nameFontSize: 26,
+        metaFontSize: 22,
+        contentFontSize: 28,
+        likeIconSize: 18
+    )
+    private static let detailMetrics = Metrics(
+        insets: UIEdgeInsets(top: 40, left: 40, bottom: 40, right: 40),
+        spacing: 24,
+        nameFontSize: 30,
+        metaFontSize: 24,
+        contentFontSize: 32,
+        likeIconSize: 20
+    )
+    private static let imageMaxHeight: CGFloat = 720
+    private static let placeholderRatio: CGFloat = 16.0 / 9.0
+    private static let imageProcessorSize = CGSize(width: 1600, height: 1600)
+
     private let containerView = ReplyGlassBackgroundView(effect: BLGlass.effect())
     private let avatarImageView = UIImageView()
     private let userNameLabel = UILabel()
     private let likeIconView = UIImageView(image: UIImage(systemName: "heart.fill"))
     private let metaLabel = UILabel()
-    private let contenLabel = UILabel()
+    private let contentLabel = UILabel()
+    private let headerStack = UIStackView()
+    private let imageStackView = UIStackView()
+    private let actionStackView = UIStackView()
+    private let rootStack = UIStackView()
+    /// 固定尺寸网格卡里吸收多余高度的占位（自撑高时高度为 0）
+    private let bottomSpacer = UIView()
+
+    private var style: Style = .compact
+    private var metaStack = UIStackView()
+
+    private var imageURLStrings: [String] = []
+    private var appliedRatios: [CGFloat] = []
+    private var pendingImageLoads = 0
+    private var configGeneration = 0
 
     /// 0 = 不限行数（楼中楼页）；详情页紧凑卡设 3，配合 430×270 的卡片尺寸
     var maxContentLines = 0 {
-        didSet { contenLabel.numberOfLines = maxContentLines }
+        didSet { contentLabel.numberOfLines = maxContentLines }
     }
 
-    /// 楼中楼页全宽单列用：把内容 label 底部改为等高约束，贯通竖向约束链以撑开自适应高度。
-    /// 详情页 430×270 固定卡保持 `<=`，不受影响。
+    /// 楼中楼页全宽单列用：开启后高度按内容完整撑开（CompositionalLayout estimated 高度）；
+    /// 详情页固定尺寸卡保持关闭（此时底部占位吸收多余高度，内容保持顶部对齐）
     var selfSizingContent = false {
-        didSet {
-            guard selfSizingContent != oldValue else { return }
-            updateContentConstraints()
-        }
+        didSet { bottomSpacer.isHidden = selfSizingContent }
     }
+
+    /// 所有图片的真实宽高比确定后回调一次，供 VC 触发 collectionView 重算高度
+    var onImageAspectsResolved: (() -> Void)?
 
     override func setup() {
         super.setup()
@@ -56,172 +113,28 @@ final class ReplyCell: BLMotionCollectionViewCell {
         avatarImageView.contentMode = .scaleAspectFill
         avatarImageView.clipsToBounds = true
         avatarImageView.layer.cornerRadius = 25
-
-        userNameLabel.font = .systemFont(ofSize: 26, weight: .semibold)
-        userNameLabel.textColor = .secondaryLabel
-        userNameLabel.lineBreakMode = .byTruncatingTail
-        userNameLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-
-        likeIconView.tintColor = .secondaryLabel
-        likeIconView.contentMode = .scaleAspectFit
-
-        metaLabel.font = .systemFont(ofSize: 22)
-        metaLabel.textColor = .secondaryLabel
-        metaLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
-
-        contenLabel.font = .systemFont(ofSize: 28)
-        contenLabel.textColor = .label
-        contenLabel.numberOfLines = 0
-        contenLabel.lineBreakMode = .byTruncatingTail
-
-        let metaStack = UIStackView(arrangedSubviews: [likeIconView, metaLabel])
-        metaStack.axis = .horizontal
-        metaStack.spacing = 6
-        metaStack.alignment = .center
-
-        let container = containerView.contentView
-        container.addSubview(avatarImageView)
-        container.addSubview(userNameLabel)
-        container.addSubview(metaStack)
-        container.addSubview(contenLabel)
-
         avatarImageView.snp.makeConstraints { make in
-            make.leading.top.equalToSuperview().offset(36)
             make.size.equalTo(50)
         }
-        likeIconView.snp.makeConstraints { make in
-            make.size.equalTo(18)
-        }
-        metaStack.snp.makeConstraints { make in
-            make.trailing.equalToSuperview().offset(-36)
-            make.centerY.equalTo(avatarImageView)
-        }
-        userNameLabel.snp.makeConstraints { make in
-            make.leading.equalTo(avatarImageView.snp.trailing).offset(16)
-            make.centerY.equalTo(avatarImageView)
-            make.trailing.lessThanOrEqualTo(metaStack.snp.leading).offset(-12)
-        }
-        updateContentConstraints()
-    }
 
-    private func updateContentConstraints() {
-        contenLabel.snp.remakeConstraints { make in
-            make.leading.trailing.equalToSuperview().inset(36)
-            make.top.equalTo(avatarImageView.snp.bottom).offset(20)
-            if selfSizingContent {
-                // 内容顶住垂直压缩，底边用 required 等式贯通约束链：
-                // systemLayoutSizeFitting 才能算出完整内容高度、把 cell 撑到文字末尾。
-                // 底边若是 <= / .high，高度会停在约三行的折中值，长文仍被省略号截断
-                contenLabel.setContentCompressionResistancePriority(.required, for: .vertical)
-                make.bottom.equalToSuperview().offset(-32)
-            } else {
-                contenLabel.setContentCompressionResistancePriority(.defaultHigh, for: .vertical)
-                make.bottom.lessThanOrEqualToSuperview().offset(-32)
-            }
-        }
-    }
-
-    func config(replay: Replys.Reply) {
-        avatarImageView.kf.setImage(
-            with: URL(string: replay.member.avatar),
-            options: .avatar
-        )
-        userNameLabel.text = replay.member.uname
-        if let attr = replay.createAttributedString(displayView: contenLabel) {
-            // 富文本统一补语义前景色，保证深色玻璃底上的可读性
-            let styled = NSMutableAttributedString(attributedString: attr)
-            styled.addAttribute(.foregroundColor, value: UIColor.label, range: NSRange(location: 0, length: styled.length))
-            contenLabel.attributedText = styled
-        } else {
-            contenLabel.text = replay.content.message
-        }
-
-        let likeCount = replay.like ?? 0
-        var metaParts = [String]()
-        if likeCount > 0 {
-            metaParts.append("\(likeCount)")
-        }
-        if let time = DateFormatter.relativeTimeStringFor(timestamp: replay.ctime) {
-            metaParts.append(time)
-        }
-        likeIconView.isHidden = likeCount <= 0
-        metaLabel.text = metaParts.joined(separator: " · ")
-    }
-}
-
-// MARK: - 主评论卡（楼中楼页 section 0）
-
-/// 楼中楼页的主评论：自适应高度、完整显示不裁切。
-/// 图片按真实宽高比纵向逐张排列、超长图限高，操作行的「查看大图」点开全屏看图页。
-/// 宽高比以 Kingfisher 加载后的真实尺寸为准；接口给的 img_width/img_height 只用于减少首屏跳动。
-final class MainReplyCell: BLMotionCollectionViewCell {
-    struct JumpItem {
-        let title: String
-        let bvid: String
-    }
-
-    private static let inset: CGFloat = 40
-    private static let imageMaxHeight: CGFloat = 720
-    private static let placeholderRatio: CGFloat = 16.0 / 9.0
-    private static let imageProcessorSize = CGSize(width: 1600, height: 1600)
-
-    private let containerView = ReplyGlassBackgroundView(effect: BLGlass.effect())
-    private let avatarImageView = UIImageView()
-    private let userNameLabel = UILabel()
-    private let likeIconView = UIImageView(image: UIImage(systemName: "heart.fill"))
-    private let metaLabel = UILabel()
-    private let contentLabel = UILabel()
-    private let headerStack = UIStackView()
-    private let imageStackView = UIStackView()
-    private let actionStackView = UIStackView()
-    private let rootStack = UIStackView()
-
-    private var imageURLStrings: [String] = []
-    private var appliedRatios: [CGFloat] = []
-    private var pendingImageLoads = 0
-    private var configGeneration = 0
-
-    var onJump: ((String) -> Void)?
-    var onOpenImages: (([String]) -> Void)?
-    /// 所有图片的真实宽高比确定后回调一次，供 VC 触发 collectionView 重算高度
-    var onImageAspectsResolved: (() -> Void)?
-
-    override func setup() {
-        super.setup()
-        scaleFactor = 1.03
-        backgroundColor = .clear
-        contentView.backgroundColor = .clear
-
-        containerView.clipsToBounds = true
-        contentView.addSubview(containerView)
-        containerView.snp.makeConstraints { $0.edges.equalToSuperview() }
-
-        avatarImageView.contentMode = .scaleAspectFill
-        avatarImageView.clipsToBounds = true
-        avatarImageView.layer.cornerRadius = 25
-        avatarImageView.snp.makeConstraints { $0.size.equalTo(50) }
-
-        userNameLabel.font = .systemFont(ofSize: 30, weight: .semibold)
         userNameLabel.textColor = .secondaryLabel
         userNameLabel.lineBreakMode = .byTruncatingTail
         userNameLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
         likeIconView.tintColor = .secondaryLabel
         likeIconView.contentMode = .scaleAspectFit
-        likeIconView.snp.makeConstraints { $0.size.equalTo(20) }
 
-        metaLabel.font = .systemFont(ofSize: 24)
+        metaLabel.font = .systemFont(ofSize: Self.compactMetrics.metaFontSize)
         metaLabel.textColor = .secondaryLabel
         metaLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
 
-        contentLabel.font = .systemFont(ofSize: 32)
         contentLabel.textColor = .label
         contentLabel.numberOfLines = 0
         contentLabel.lineBreakMode = .byTruncatingTail
         // 长文/长图共存时 UIStackView 会优先压缩 label，撑不住就变省略号；顶住垂直压缩
         contentLabel.setContentCompressionResistancePriority(.required, for: .vertical)
 
-        let metaStack = UIStackView(arrangedSubviews: [likeIconView, metaLabel])
+        metaStack = UIStackView(arrangedSubviews: [likeIconView, metaLabel])
         metaStack.axis = .horizontal
         metaStack.spacing = 6
         metaStack.alignment = .center
@@ -236,31 +149,67 @@ final class MainReplyCell: BLMotionCollectionViewCell {
         imageStackView.axis = .vertical
         imageStackView.spacing = 16
         imageStackView.alignment = .center
+        imageStackView.isHidden = true
 
         actionStackView.axis = .horizontal
         actionStackView.spacing = 20
         actionStackView.alignment = .leading
+        actionStackView.isHidden = true
+
+        bottomSpacer.setContentHuggingPriority(UILayoutPriority(1), for: .vertical)
+        bottomSpacer.setContentCompressionResistancePriority(UILayoutPriority(1), for: .vertical)
 
         rootStack.axis = .vertical
-        rootStack.spacing = 24
+        rootStack.alignment = .fill
         rootStack.addArrangedSubview(headerStack)
         // 操作行放在头部下方：长图会把 cell 撑到远超一屏，按钮留在底部时既容易被裁，
         // 焦点回到主评论也只滚到 cell 底部、看不到头像。靠上放让入口始终可见可聚焦
         rootStack.addArrangedSubview(actionStackView)
         rootStack.addArrangedSubview(contentLabel)
         rootStack.addArrangedSubview(imageStackView)
+        rootStack.addArrangedSubview(bottomSpacer)
 
         containerView.contentView.addSubview(rootStack)
-        // 四边 required 等式贯通约束链，配合 contentLabel 的 .required 垂直抗压，
-        // 让 cell 高度随文字/图片完整撑开（AISummaryPlugin.SummaryCell 同款写法）
-        rootStack.snp.makeConstraints { $0.edges.equalToSuperview().inset(Self.inset) }
+        applyStyleMetrics()
     }
 
-    /// cell 被聚焦时把焦点交给操作行按钮：tvOS 默认停在 cell 本身，
-    /// 卡内的「查看大图 / 跳转」否则选不中
-    override var preferredFocusEnvironments: [UIFocusEnvironment] {
-        guard !actionStackView.isHidden, !actionStackView.arrangedSubviews.isEmpty else { return [] }
-        return actionStackView.arrangedSubviews.map { $0 as UIFocusEnvironment }
+    private var currentMetrics: Metrics {
+        style == .detail ? Self.detailMetrics : Self.compactMetrics
+    }
+
+    private func applyStyleMetrics() {
+        let metrics = currentMetrics
+        userNameLabel.font = .systemFont(ofSize: metrics.nameFontSize, weight: .semibold)
+        metaLabel.font = .systemFont(ofSize: metrics.metaFontSize)
+        contentLabel.font = .systemFont(ofSize: metrics.contentFontSize)
+        rootStack.spacing = metrics.spacing
+        // 四边 required 等式贯通约束链，配合 label 的 required 垂直抗压，
+        // 让自撑高时 cell 高度随文字/图片完整撑开
+        rootStack.snp.remakeConstraints { $0.edges.equalToSuperview().inset(metrics.insets) }
+        likeIconView.snp.remakeConstraints { $0.size.equalTo(metrics.likeIconSize) }
+    }
+
+    /// 自撑高入口（楼中楼页）：显式设置换行宽度后按行宽求完整内容高度。
+    /// 不设置 preferredMaxLayoutWidth 时，UILabel 在首次布局前会按单行宽度上报高度，
+    /// 卡片会被定死成一行 + 省略号（真机 tvOS 27.2.1 已实测复现）
+    override func preferredLayoutAttributesFitting(_ layoutAttributes: UICollectionViewLayoutAttributes) -> UICollectionViewLayoutAttributes {
+        guard selfSizingContent else {
+            return super.preferredLayoutAttributesFitting(layoutAttributes)
+        }
+        let width = layoutAttributes.frame.width
+        let metrics = currentMetrics
+        let labelWidth = width - metrics.insets.left - metrics.insets.right
+        if labelWidth > 0, abs(contentLabel.preferredMaxLayoutWidth - labelWidth) > 0.5 {
+            contentLabel.preferredMaxLayoutWidth = labelWidth
+        }
+        let fittingHeight = contentView.systemLayoutSizeFitting(
+            CGSize(width: width, height: UIView.layoutFittingCompressedSize.height),
+            withHorizontalFittingPriority: .required,
+            verticalFittingPriority: .fittingSizeLevel
+        ).height
+        var attributes = layoutAttributes
+        attributes.frame.size = CGSize(width: width, height: ceil(fittingHeight))
+        return attributes
     }
 
     override func prepareForReuse() {
@@ -268,22 +217,26 @@ final class MainReplyCell: BLMotionCollectionViewCell {
         configGeneration += 1
         clearImages()
         actionStackView.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        actionStackView.isHidden = true
         avatarImageView.kf.cancelDownloadTask()
         imageURLStrings.removeAll()
         appliedRatios.removeAll()
         pendingImageLoads = 0
-        onJump = nil
-        onOpenImages = nil
         onImageAspectsResolved = nil
         contentLabel.attributedText = nil
         contentLabel.text = nil
     }
 
-    func config(reply: Replys.Reply, jumpItems: [JumpItem]) {
+    func config(reply: Replys.Reply, style: Style, jumpItems: [JumpItem] = []) {
+        if style != self.style {
+            self.style = style
+            applyStyleMetrics()
+        }
         configGeneration += 1
         avatarImageView.kf.setImage(with: URL(string: reply.member.avatar), options: .avatar)
         userNameLabel.text = reply.member.uname
         if let attr = reply.createAttributedString(displayView: contentLabel) {
+            // 富文本统一补语义前景色，保证深色玻璃底上的可读性
             let styled = NSMutableAttributedString(attributedString: attr)
             styled.addAttribute(.foregroundColor, value: UIColor.label, range: NSRange(location: 0, length: styled.length))
             contentLabel.attributedText = styled
@@ -298,8 +251,16 @@ final class MainReplyCell: BLMotionCollectionViewCell {
         likeIconView.isHidden = likeCount <= 0
         metaLabel.text = metaParts.joined(separator: " · ")
 
-        configureImages(reply.content.pictures ?? [])
-        configureActions(jumpItems: jumpItems)
+        if style == .detail {
+            configureImages(reply.content.pictures ?? [])
+            configureActionHints(jumpItems: jumpItems)
+        } else {
+            clearImages()
+            imageURLStrings.removeAll()
+            imageStackView.isHidden = true
+            actionStackView.arrangedSubviews.forEach { $0.removeFromSuperview() }
+            actionStackView.isHidden = true
+        }
     }
 
     // MARK: - 图片
@@ -398,29 +359,31 @@ final class MainReplyCell: BLMotionCollectionViewCell {
 
     // MARK: - 操作行
 
-    private func configureActions(jumpItems: [JumpItem]) {
+    /// 非焦点化操作提示条：焦点必须留在卡片本身——cell 聚焦时跨行下移由集合视图内部
+    /// 行导航处理（详情页网格长期验证可用）；按钮聚焦会走通用焦点系统的方向搜索，
+    /// 候选被限制在可视视口内，视口外的子评论变成死角（真机 tvOS 27.2.1 复现）。
+    /// 点击动作由 VC 的 didSelectItemAt 承担（图片/跳转多于一项时弹选择框）
+    private final class ReplyActionHintButton: BLCustomTextButton {
+        override var canBecomeFocused: Bool { false }
+    }
+
+    private func configureActionHints(jumpItems: [JumpItem]) {
         actionStackView.arrangedSubviews.forEach { $0.removeFromSuperview() }
         let hasImages = !imageURLStrings.isEmpty
         actionStackView.isHidden = !hasImages && jumpItems.isEmpty
         guard !actionStackView.isHidden else { return }
 
         if hasImages {
-            let button = BLCustomTextButton()
-            button.title = imageURLStrings.count > 1 ? "查看大图（\(imageURLStrings.count) 张）" : "查看大图"
-            // 卡内按钮只高亮、不放大：基类 1.1 倍放大会探出 containerView 边界被裁
-            button.focusScaleFactor = 1.0
-            button.onPrimaryAction = { [weak self] _ in
-                guard let self else { return }
-                self.onOpenImages?(self.imageURLStrings)
-            }
-            actionStackView.addArrangedSubview(button)
+            let hint = ReplyActionHintButton()
+            hint.isUserInteractionEnabled = false
+            hint.title = imageURLStrings.count > 1 ? "查看大图（\(imageURLStrings.count) 张）" : "查看大图"
+            actionStackView.addArrangedSubview(hint)
         }
         for item in jumpItems {
-            let button = BLCustomTextButton()
-            button.title = item.title
-            button.focusScaleFactor = 1.0
-            button.onPrimaryAction = { [weak self] _ in self?.onJump?(item.bvid) }
-            actionStackView.addArrangedSubview(button)
+            let hint = ReplyActionHintButton()
+            hint.isUserInteractionEnabled = false
+            hint.title = item.title
+            actionStackView.addArrangedSubview(hint)
         }
     }
 }

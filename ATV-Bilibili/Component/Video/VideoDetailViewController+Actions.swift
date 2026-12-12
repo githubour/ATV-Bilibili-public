@@ -160,7 +160,7 @@ extension VideoDetailViewController {
         let dislike = dislikeButton.isOn
         Task { [weak self] in
             do {
-                try await ApiRequest.requestDislike(aid: aid, dislike: dislike)
+                try await WebRequest.requestDislike(aid: aid, dislike: dislike)
             } catch {
                 self?.dislikeButton.isOn = !dislike
                 self?.presentAlert(title: dislike ? "标记不喜欢失败" : "取消不喜欢失败", message: error.localizedDescription)

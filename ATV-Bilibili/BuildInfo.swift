@@ -8,9 +8,9 @@
 
 enum BuildInfo {
     /// 营销版本, 与两个 target 的 Info.plist CFBundleShortVersionString 保持一致
-    static let marketingVersion = "1.3.0"
+    static let marketingVersion = "1.3.1"
     /// 构建号 = git 提交数, 与两个 target 的 Info.plist CFBundleVersion 保持一致
-    static let buildNumber = 718
+    static let buildNumber = 757
     /// 版本戳对应的代码提交
-    static let commitHash = "9163b90"
+    static let commitHash = "a4efdb8"
 }

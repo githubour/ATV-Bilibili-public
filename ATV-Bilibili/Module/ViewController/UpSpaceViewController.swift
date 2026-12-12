@@ -29,7 +29,7 @@ class UpSpaceViewController: UIViewController, BLTabBarContentVCProtocol {
     private let blockedMessageLabel = UILabel()
     private let loadingView = UIActivityIndicatorView(style: .large)
 
-    private var info: WebRequest.UpSpaceInfo?
+    private var info: UpSpaceInfo?
     private var isBlocked = false
     private var profileLoaded = false
     private var sortByPlayCount = false
@@ -275,7 +275,7 @@ class UpSpaceViewController: UIViewController, BLTabBarContentVCProtocol {
 
 // MARK: - 投稿
 
-final class UpSpaceVideoListViewController: StandardVideoCollectionViewController<ApiRequest.UpSpaceListData>, UpSpaceListContent {
+final class UpSpaceVideoListViewController: StandardVideoCollectionViewController<UpSpaceListData>, UpSpaceListContent {
     private let mid: Int
     var sortByPlayCount = false
     private var lastAid: Int?
@@ -299,10 +299,10 @@ final class UpSpaceVideoListViewController: StandardVideoCollectionViewControlle
         collectionVC.collectionView.contentInset = UIEdgeInsets(top: 0, left: 0, bottom: 40, right: 0)
     }
 
-    override func request(page: Int) async throws -> [ApiRequest.UpSpaceListData] {
+    override func request(page: Int) async throws -> [UpSpaceListData] {
         if page == 1 { lastAid = nil }
 
-        let res = try await ApiRequest.requestUpSpaceVideo(
+        let res = try await WebRequest.requestUpSpaceVideo(
             mid: mid,
             lastAid: lastAid,
             order: sortByPlayCount ? "click" : "pubdate"

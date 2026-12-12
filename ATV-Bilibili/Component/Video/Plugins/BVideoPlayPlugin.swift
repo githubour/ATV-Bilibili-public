@@ -37,6 +37,9 @@ class BVideoPlayPlugin: NSObject, CommonPlayerPlugin {
     var lastStreamIndex: Int?
 
     var networkLogTimer: Timer?
+    /// 起播诊断心跳（1s，主线程 Timer）：主线程若被阻塞心跳即停；同时记录物理内存占用，
+    /// 用于区分「卡死被看门狗杀」与「内存暴涨被 jetsam 杀」。
+    var diagHeartbeatTimer: Timer?
     /// 观看进度心跳与最终上报：连播/换集/后台退出都不再依赖“播放器关闭”这一个时机。
     var historyTimer: Timer?
     var lastHistoryReportAt: Date?
@@ -89,6 +92,26 @@ class BVideoPlayPlugin: NSObject, CommonPlayerPlugin {
     var stallUnhealthyStreak = 0
     var isEvaluatingHostSwitch = false
     var lastHostSwitchAt: Date?
+    /// 最近窗口内的真实卡顿事件数。`stallUnhealthyStreak` 是「连续采样」计数，
+    /// 每轮 seek 自救成功都会清零；吞吐只是勉强够、反复卡几十秒再恢复的场景只能靠它识别。
+    var stallEventCount = 0
+    var stallEventWindowStart: Date?
+    /// 看门狗正在 seek 自救时不能同时重建播放器；把网络恢复挂起，等恢复播放后再执行。
+    var pendingNetworkRecovery = false
+    /// 自动降画质次数与冷静期，防止在坏网络里连续降档。
+    var autoDowngradeCount = 0
+    var lastAutoDowngradeAt: Date?
+    /// 用户从画质菜单手动锁过档：尊重用户选择，不再自动降档（设置开关仍可兜底）。
+    var didUserSelectQuality = false
+
+    /// 卡顿后换源评估的结论。调用方据此决定是否继续降档：
+    /// 只有「当前节点撑不住且没有更快节点」才值得降画质。
+    enum HostSwitchOutcome {
+        case switched
+        case currentSufficient
+        case noFasterHost
+        case unavailable
+    }
     var loadTask: Task<Void, Never>?
     var loadGeneration = 0
     /// 起播断点只应用一次。换画质/换 host/换编码各路径已按当前进度 seek，
@@ -130,6 +153,14 @@ class BVideoPlayPlugin: NSObject, CommonPlayerPlugin {
         static let networkLogInterval: TimeInterval = 5
         /// 加速模式持续等待多久回退直连（单调时钟）
         static let acceleratedDirectFallbackSeconds: TimeInterval = 60
+        /// 卡顿事件窗口与阈值：5 分钟内 3 次真实 stall 视为 CDN 持续吞吐不足。
+        /// 这类卡顿每次都能靠 seek 自救恢复，连续采样计数永远到不了阈值。
+        static let stallEventWindow: TimeInterval = 300
+        static let stallEventTriggerCount = 3
+        /// 自动降画质冷静期：降档后给新流足够时间建立缓冲，避免连续掉档
+        static let autoDowngradeCooldown: TimeInterval = 180
+        /// 单次播放会话最多自动降两档
+        static let maxAutoDowngrades = 2
     }
 
     var stallTriggerCount: Int { RecoveryTuning.stallTriggerCount }
@@ -139,6 +170,10 @@ class BVideoPlayPlugin: NSObject, CommonPlayerPlugin {
     var startupTimeoutSeconds: TimeInterval { RecoveryTuning.startupTimeoutSeconds }
     var stallRecoveryDelay: TimeInterval { RecoveryTuning.stallRecoveryDelay }
     var networkLogInterval: TimeInterval { RecoveryTuning.networkLogInterval }
+    var stallEventWindow: TimeInterval { RecoveryTuning.stallEventWindow }
+    var stallEventTriggerCount: Int { RecoveryTuning.stallEventTriggerCount }
+    var autoDowngradeCooldown: TimeInterval { RecoveryTuning.autoDowngradeCooldown }
+    var maxAutoDowngrades: Int { RecoveryTuning.maxAutoDowngrades }
 
     init(playInfo: PlayInfo,
          detailData: PlayerDetailData,
@@ -157,6 +192,7 @@ class BVideoPlayPlugin: NSObject, CommonPlayerPlugin {
 
     deinit {
         networkLogTimer?.invalidate()
+        diagHeartbeatTimer?.invalidate()
         historyTimer?.invalidate()
         startupWatchdog?.invalidate()
         stallRecoveryWatchdog?.invalidate()
@@ -209,6 +245,7 @@ class BVideoPlayPlugin: NSObject, CommonPlayerPlugin {
         // 监控在"装载完成"就启动，而不是等 playerDidStart：快进/快退卡住时播放根本没开始过，
         // 旧实现下没有任何计时器在跑，卡死只能靠用户退出。
         startNetworkLogging()
+        startDiagHeartbeat()
     }
 
     func playerDidStall(player: AVPlayer) {
@@ -225,6 +262,13 @@ class BVideoPlayPlugin: NSObject, CommonPlayerPlugin {
         disarmStartupWatchdog()
         disarmStallRecoveryWatchdog()
         stallRecoveryAttempts = 0
+        // 与 timeControlStatus KVO 二选一触发，先清标记防止重复起任务
+        if pendingNetworkRecovery {
+            pendingNetworkRecovery = false
+            Task { @MainActor [weak self] in
+                await self?.recoverFromRepeatedStalls()
+            }
+        }
     }
 
     func playerDidCleanUp(player: AVPlayer) {
@@ -236,6 +280,7 @@ class BVideoPlayPlugin: NSObject, CommonPlayerPlugin {
         stallRecoveryAttempts = 0
         timeControlObservation = nil
         stopNetworkLogging()
+        stopDiagHeartbeat()
         player.pause()
         player.replaceCurrentItem(with: nil)
     }

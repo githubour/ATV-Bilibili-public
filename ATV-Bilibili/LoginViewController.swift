@@ -160,7 +160,7 @@ class LoginViewController: UIViewController {
         Task { [weak self] in
             guard let self else { return }
             do {
-                let qr = try await ApiRequest.requestLoginQR()
+                let qr = try await WebRequest.requestLoginQR()
                 guard !Task.isCancelled else { return }
                 self.qrcodeImageView.image = self.generateQRCode(from: qr.url)
                 self.oauthKey = qr.authCode
@@ -210,7 +210,7 @@ class LoginViewController: UIViewController {
     /// 返回 true 表示登录流程已结束（成功或二维码已重新生成）
     @MainActor
     private func loopValidation() async -> Bool {
-        let state = await ApiRequest.verifyLoginQR(code: oauthKey)
+        let state = await WebRequest.verifyLoginQR(code: oauthKey)
         switch state {
         case .expire:
             initValidation()

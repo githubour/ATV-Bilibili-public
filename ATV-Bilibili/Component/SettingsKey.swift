@@ -58,4 +58,5 @@ enum SettingsKey: String, CaseIterable {
     case localDanmakuFilters = "VideoDanmuFilter.localFilters"
     case danmakuFilterLastUpdate = "VideoDanmuFilter.lastUpdate"
     case multiCDNEnabled = "Settings.multiCDNEnabled"
+    case autoQualityDowngrade = "Settings.autoQualityDowngrade"
 }

@@ -109,4 +109,40 @@ final class BVideoStreamSelectionTests: XCTestCase {
             [dolby]
         )
     }
+
+    // MARK: - 自动降档目标
+
+    func test_nextLowerStream_picksClosestLowerTier() {
+        let dolby = makeStream(id: 126, bandwidth: 18000, codecs: dolbyVision)
+        let uhd = makeStream(id: 120, bandwidth: 26000, codecs: avc)
+        let fhd60 = makeStream(id: 116, bandwidth: 6300, codecs: avc)
+        let fhd = makeStream(id: 80, bandwidth: 3000, codecs: avc)
+        // 只降一档：120 -> 116，而不是一步降到 80
+        let result = BVideoStreamSelection.nextLowerStream(after: uhd, in: [dolby, uhd, fhd60, fhd])
+        XCTAssertEqual(result?.stream, fhd60)
+        XCTAssertEqual(result?.index, 2)
+    }
+
+    func test_nextLowerStream_prefersSameCodecFamily() {
+        let current = makeStream(id: 120, bandwidth: 26000, codecs: avc)
+        let hevc1080 = makeStream(id: 116, bandwidth: 9000, codecs: hevc)
+        let avc1080 = makeStream(id: 116, bandwidth: 6000, codecs: avc)
+        // AVC 当前流优先留在 AVC，即便 HEVC 同档码率更高
+        XCTAssertEqual(
+            BVideoStreamSelection.nextLowerStream(after: current, in: [current, hevc1080, avc1080])?.stream,
+            avc1080
+        )
+    }
+
+    func test_nextLowerStream_skipsMissingTiers() {
+        let current = makeStream(id: 120, bandwidth: 26000, codecs: avc)
+        let fhd = makeStream(id: 80, bandwidth: 3000, codecs: avc)
+        XCTAssertEqual(BVideoStreamSelection.nextLowerStream(after: current, in: [current, fhd])?.stream, fhd)
+    }
+
+    func test_nextLowerStream_lowestTierReturnsNil() {
+        let low = makeStream(id: 16, bandwidth: 300, codecs: avc)
+        let high = makeStream(id: 80, bandwidth: 3000, codecs: avc)
+        XCTAssertNil(BVideoStreamSelection.nextLowerStream(after: low, in: [low, high]))
+    }
 }

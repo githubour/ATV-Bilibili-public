@@ -291,4 +291,22 @@ final class ModelsDecodingTests: XCTestCase {
         XCTAssertEqual(card.title, "现代柏林墙在哪个国家？【奇葩小国51】")
         XCTAssertEqual(card.overlay?.rightItems.first?.text, "36:15")
     }
+
+    /// Top Shelf 共享契约（App 与扩展双 target 共编）：老版本写入的 JSON 缺 history 字段时
+    /// 必须按空数组解码，且写回/读出的 key 一致。
+    func test_topShelfSyncData_missingHistoryDecodesAsEmpty() throws {
+        let json = """
+        {"toView":[{"aid":1,"title":"稍后再看","cover":"https://i0.hdslb.com/a.jpg"}],"dynamic":[]}
+        """
+        let data = try decoder.decode(TopShelfSyncData.self, from: Data(json.utf8))
+        XCTAssertEqual(data.toView.first?.aid, 1)
+        XCTAssertEqual(data.toView.first?.title, "稍后再看")
+        XCTAssertTrue(data.dynamic.isEmpty)
+        XCTAssertTrue(data.history.isEmpty)
+
+        let encoded = try JSONEncoder().encode(data)
+        let decoded = try JSONDecoder().decode(TopShelfSyncData.self, from: encoded)
+        XCTAssertEqual(decoded.toView.count, 1)
+        XCTAssertEqual(TopShelfContract.storageKey, "topShelfItems")
+    }
 }

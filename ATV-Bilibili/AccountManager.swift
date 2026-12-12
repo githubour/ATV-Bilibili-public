@@ -218,7 +218,7 @@ final class AccountManager {
 
     // MARK: - Private helpers
 
-    private func fetchProfile(using token: LoginToken? = nil) async throws -> WebRequest.NavInfo {
+    private func fetchProfile(using token: LoginToken? = nil) async throws -> NavInfo {
         try await WebRequest.requestLoginInfo(accessKey: token?.accessToken)
     }
 

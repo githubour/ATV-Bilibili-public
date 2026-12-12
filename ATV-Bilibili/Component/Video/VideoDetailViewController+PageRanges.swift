@@ -30,15 +30,10 @@ extension VideoDetailViewController {
 
         pageView.addSubview(pageRangeCollectionView)
 
-        let storyboardTopConstraints = pageView.constraints.filter { constraint in
-            (constraint.firstItem as? UICollectionView) === pageCollectionView && constraint.firstAttribute == .top
-        }
-        storyboardTopConstraints.forEach { $0.isActive = false }
-
-        let storyboardHeightConstraints = (pageView.constraints + pageCollectionView.constraints).filter { constraint in
-            (constraint.firstItem as? UICollectionView) === pageCollectionView && constraint.firstAttribute == .height
-        }
-        storyboardHeightConstraints.forEach { $0.isActive = false }
+        // 详情页已改纯代码装配（F3）：直接持有需替换的 top/height 约束，
+        // 不再从 pageView.constraints 里按 firstItem 反查 storyboard 约束。
+        pageCollectionViewTopToTitleConstraint?.deactivate()
+        pageCollectionViewHeightConstraint?.deactivate()
 
         pageRangeCollectionView.snp.makeConstraints { make in
             make.leading.trailing.equalToSuperview()
@@ -48,7 +43,7 @@ extension VideoDetailViewController {
         pageCollectionView.snp.makeConstraints { make in
             pageCollectionViewTopToTitleConstraint = make.top.equalTo(titleLabel.snp.bottom).offset(30).constraint
             pageCollectionViewTopToRangeConstraint = make.top.equalTo(pageRangeCollectionView.snp.bottom).offset(30).constraint
-            make.height.equalTo(150)
+            pageCollectionViewHeightConstraint = make.height.equalTo(150).constraint
         }
         pageCollectionViewTopToRangeConstraint?.deactivate()
     }

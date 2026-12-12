@@ -77,9 +77,11 @@ class BMaskProvider: MaskProvider {
     /// 堆出明显的 CPU/内存尖峰，而这些帧绝大多数要等播放走到才用得上。
     private func download() async throws {
         guard let url = info.mask_url?.addSchemeIfNeed() else { return }
-        let data = try await AF.request(url).serializingData().value
+        Logger.info("[mask] download start fps=\(info.fps)")
+        let data = try await MetricsSafeSession.default.request(url).serializingData().value
         guard !Task.isCancelled else { return }
         let segments = buildSegmentIndex(from: data)
+        Logger.info("[mask] downloaded bytes=\(data.count) segments=\(segments.count)")
         guard !Task.isCancelled, !segments.isEmpty else { return }
 
         let size = await UIScreen.main.bounds.size
@@ -108,29 +110,28 @@ class BMaskProvider: MaskProvider {
 
     /// 解析「表头 + 段表」得到每段的原始字节区间：只切载荷，不解压也不解 SVG。
     /// 段表每项 16 字节，只有 start/end 都为 0 的才是真段（与原实现一致）。
+    /// 按绝对偏移直接读，不逐项 `subdata` 掐头 —— 长稿件（千级段 × 数十 MB）那样做
+    /// 是 O(n²) 拷贝，会把一个后台解析任务拖成几十 GB 的 memcpy 风暴。
     private func buildSegmentIndex(from data: Data) -> [(time: UInt32, payload: Data)] {
         let header = WebMaskInfoHeader.decode(data: data.prefix(16))
-        let segments = header.segments
-        var buffer = data
+        let segments = Int(header.segments)
         var metas = [SegmentData]()
-        for _ in 0..<segments {
-            // 段表逐项消耗 16 字节，尾部不足即停止（畸形数据防切片越界）
-            guard buffer.count >= 16 else { break }
-            buffer = buffer.subdata(in: 16..<buffer.count)
-            guard buffer.count >= 16 else { break }
-            let start = buffer[0..<4].withUnsafeBytes({ $0.load(as: UInt32.self) })
-            let end = buffer[8..<12].withUnsafeBytes({ $0.load(as: UInt32.self) })
+        for i in 0..<segments {
+            let base = 16 + i * 16
+            guard base + 16 <= data.count else { break }
+            let start = data[base..<base + 4].withUnsafeBytes({ $0.load(as: UInt32.self) })
+            let end = data[base + 8..<base + 12].withUnsafeBytes({ $0.load(as: UInt32.self) })
             if start == 0 && end == 0 {
-                let time = buffer[4..<8].withUnsafeBytes({ $0.load(as: UInt32.self) }).bigEndian
-                let offset = buffer[12..<16].withUnsafeBytes({ $0.load(as: UInt32.self) }).bigEndian
+                let time = data[base + 4..<base + 8].withUnsafeBytes({ $0.load(as: UInt32.self) }).bigEndian
+                let offset = data[base + 12..<base + 16].withUnsafeBytes({ $0.load(as: UInt32.self) }).bigEndian
                 metas.append(SegmentData(time: time, offset: offset))
             }
         }
-        guard buffer.count >= 16 else { return [] }
-        buffer = buffer.subdata(in: 16..<buffer.count)
+        let payloadStart = 16 + segments * 16
+        guard payloadStart <= data.count else { return [] }
 
         var result = [(time: UInt32, payload: Data)]()
-        var cursor = 0
+        var cursor = payloadStart
         let num = metas.count
         for i in 0..<num {
             let seg = metas[i]
@@ -144,8 +145,8 @@ class BMaskProvider: MaskProvider {
                 length = UInt32(data.count) - seg.offset
             }
             // 声明的段长超过剩余载荷时跳过，防止切片越界
-            guard Int(length) <= buffer.count - cursor else { continue }
-            result.append((time: seg.time, payload: buffer.subdata(in: cursor..<(cursor + Int(length)))))
+            guard Int(length) <= data.count - cursor else { continue }
+            result.append((time: seg.time, payload: data.subdata(in: cursor..<(cursor + Int(length)))))
             cursor += Int(length)
         }
         return result.sorted { $0.time < $1.time }
@@ -163,23 +164,32 @@ class BMaskProvider: MaskProvider {
             return []
         }
         var frames = [MaskFrame]()
-        autoreleasepool {
-            // 一帧最少 12 字节（4 offset + 4 保留 + 4 time），尾部不足整帧即停止
-            while buffer.count >= 12 {
+        var stop = false
+        // 一帧最少 12 字节（4 offset + 4 保留 + 4 time），尾部不足整帧即停止。
+        //
+        // 每帧独立 autoreleasepool，不能整段共用一个：PocketSVG 解析 <g transform> 时
+        // 每调一次 readAttributes() 都会 autorelease 约 6MB（Foundation 的 NSScanner
+        // _CharacterSet.inverted 每次分配 5.6KB 的位图 Data，一帧内被调用上千次）。
+        // 整段共用一个池时 298 帧会累积到 1.8GB 左右，进程被 jetsam 以
+        // per-process-limit 杀掉（2026-12-11 实测：起播 1 秒内 565MB→1963MB 后 SIGKILL）。
+        while buffer.count >= 12, !stop {
+            autoreleasepool {
                 let offset = buffer[0..<4].withUnsafeBytes({ $0.load(as: UInt32.self) }).bigEndian
                 let time = buffer[8..<12].withUnsafeBytes({ $0.load(as: UInt32.self) }).bigEndian
-                // base64 载荷切片前校验；guard 在 while 体内（不能放进 defer）
-                guard 12 + Int(offset) <= buffer.count else { break }
-
+                // base64 载荷切片前校验；guard 在闭包体内（不能放进 defer）
+                guard 12 + Int(offset) <= buffer.count else {
+                    stop = true
+                    return
+                }
                 defer {
                     buffer = buffer.subdata(in: 12 + Int(offset)..<buffer.count)
                 }
                 let b64Data = buffer[12..<12 + Int(offset)]
-                guard var b64String = String(data: b64Data, encoding: .utf8) else { continue }
+                guard var b64String = String(data: b64Data, encoding: .utf8) else { return }
                 b64String = b64String.replacingOccurrences(of: "\n", with: "")
                 b64String = String(b64String.components(separatedBy: ";base64,").last ?? b64String)
                 guard let newb64Data = Data(base64Encoded: b64String),
-                      let decodedString = String(data: newb64Data, encoding: .utf8) else { continue }
+                      let decodedString = String(data: newb64Data, encoding: .utf8) else { return }
 
                 let paths = SVGBezierPath.paths(fromSVGString: decodedString)
 
@@ -198,6 +208,7 @@ class BMaskProvider: MaskProvider {
             }
         }
         SVGBezierPath.resetCache()
+        Logger.info("[mask] parsed seg=\(index) frames=\(frames.count) bytes=\(segmentPayloads[index].count)")
         // 段内帧理论上就按时间递增，兜一次底，保证二分查找的前提成立
         return frames.sorted { $0.time < $1.time }
     }
@@ -346,6 +357,11 @@ extension BMaskProvider {
         var segments: UInt32
 
         static func decode(data: Data) -> WebMaskInfoHeader {
+            // 遮罩文件来自外部 CDN，先校验长度再按 16 字节表头解读；
+            // 不足 16 字节时读 pointee 会越界（EXC_BAD_ACCESS），按空表头处理。
+            guard data.count >= MemoryLayout<WebMaskInfoHeader>.size else {
+                return WebMaskInfoHeader(tag: 0, tag1: 0, tag2: 0, tag3: 0, version: 0, checkcode: 0, segments: 0)
+            }
             var header = (data as NSData).bytes.bindMemory(to: WebMaskInfoHeader.self, capacity: data.count).pointee
             header.version = header.version.bigEndian
             header.checkcode = header.checkcode.bigEndian

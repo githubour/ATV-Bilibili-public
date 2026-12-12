@@ -88,7 +88,7 @@ class StandardVideoCollectionViewController<T: PlayableData>: UIViewController, 
             })
         }
         // 推荐流卡片才提供「不感兴趣」反馈(其他列表不是推荐出来的, 上报无意义)
-        if item is ApiRequest.FeedResp.Items {
+        if item is FeedResp.Items {
             alert.addAction(UIAlertAction(title: "我不想看", style: .default) { [weak self] _ in
                 self?.presentFeedDislikeMenu(for: item, at: index)
             })
@@ -161,10 +161,10 @@ class StandardVideoCollectionViewController<T: PlayableData>: UIViewController, 
         present(alert, animated: true)
     }
 
-    private func feedDislike(aid: Int, reason: ApiRequest.FeedDislikeReason, at index: Int) {
+    private func feedDislike(aid: Int, reason: WebRequest.FeedDislikeReason, at index: Int) {
         Task {
             do {
-                try await ApiRequest.requestFeedDislike(aid: aid, reason: reason)
+                try await WebRequest.requestFeedDislike(aid: aid, reason: reason)
                 await MainActor.run {
                     // 上报成功: 卡片从当前流移除(服务端同时减少同类推荐)
                     let items = collectionVC.displayDatas

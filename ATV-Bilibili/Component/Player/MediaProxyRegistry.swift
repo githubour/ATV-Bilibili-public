@@ -2,8 +2,7 @@
 //  MediaProxyRegistry.swift
 //  ATV-Bilibili
 //
-//  当前播放会话内的媒体代理注册表（同步线程安全）。
-//  媒体 ID 映射到当前会话已注册的媒体流及其 CDN 候选；不接受外部 URL，不跨会话共享。
+//  主 App 侧媒体代理注册表，详见下方类型文档。
 //
 
 import Foundation

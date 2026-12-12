@@ -366,6 +366,8 @@ class VideoPlayerViewModel {
             return [playplugin]
         }
 
+        Logger.info("[diag] plugin settings showDanmaku=\(Defaults.shared.showDanmaku) danmakuMask=\(Settings.danmakuMask) preferAvc=\(Settings.preferAvc) multiCDN=\(Settings.multiCDNEnabled) quality=\(Settings.mediaQuality)")
+
         let danmaku = DanmakuViewPlugin(provider: danmakuProvider)
         let upnp = BUpnpPlugin(duration: data.detail?.View.duration)
         let debug = DebugPlugin()
@@ -411,9 +413,8 @@ class VideoPlayerViewModel {
             plugins.append(infoTabs)
         }
 
-        // 添加画质选择器插件
         let qualitySelector = BVideoQualityPlugin(detailData: data) { [weak playplugin] qualityId, streamIndex in
-            await playplugin?.switchQuality(to: qualityId, streamIndex: streamIndex) ?? false
+            await playplugin?.switchQuality(to: qualityId, streamIndex: streamIndex, isUserInitiated: true) ?? false
         }
 
         plugins.append(qualitySelector)
@@ -459,6 +460,7 @@ class VideoPlayerViewModel {
                let video = data.videoPlayURLInfo.dash.video.first,
                mask.fps > 0
             {
+                Logger.info("[mask] plugin attached fps=\(mask.fps) videoSize=\(video.width ?? 0)x\(video.height ?? 0)")
                 let maskProvider = BMaskProvider(info: mask, videoSize: CGSize(width: video.width ?? 0, height: video.height ?? 0))
                 plugins.append(MaskViewPlugin(maskView: danmaku.danmakuView, maskProvider: maskProvider))
             }

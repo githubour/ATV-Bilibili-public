@@ -29,7 +29,7 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         AccountManager.shared.bootstrap()
         BiliBiliUpnpDMR.shared.start()
         // 首页请求只用于让服务端回种匿名 cookie 并回写账号 cookie；未登录(还在登录页)时没必要在冷启动抢带宽
-        if ApiRequest.isLogin() {
+        if WebRequest.isLogin() {
             WebRequest.requestIndex()
         }
         NotificationCenter.default.addObserver(self,

@@ -13,7 +13,6 @@ class BLOverlayView: UIView {
 
     var fontSize: CGFloat = 21
 
-    // 1. 渐变层
     private let gradientLayer: CAGradientLayer = {
         let layer = CAGradientLayer()
         // 透明 -> 黑色(60%透明度)
@@ -22,7 +21,6 @@ class BLOverlayView: UIView {
         return layer
     }()
 
-    // 2. 左侧容器
     private let leftStackView: UIStackView = {
         let stack = UIStackView()
         stack.axis = .horizontal
@@ -31,7 +29,6 @@ class BLOverlayView: UIView {
         return stack
     }()
 
-    // 3. 右侧容器
     private let rightStackView: UIStackView = {
         let stack = UIStackView()
         stack.axis = .horizontal
@@ -40,7 +37,6 @@ class BLOverlayView: UIView {
         return stack
     }()
 
-    // 4. 右上角角标容器
     private let badgeContainer: UIView = {
         let view = UIView()
         view.backgroundColor = .bilibiliPink
@@ -76,8 +72,7 @@ class BLOverlayView: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        // 关键：在这里更新渐变层的 frame，确保它始终位于视图底部
-        // 假设渐变层高度为 40pt
+        // 渐变层高度（历史值 40，现随代码为 60）
         let gradientHeight: CGFloat = 60
         gradientLayer.frame = CGRect(
             x: 0,
@@ -90,7 +85,6 @@ class BLOverlayView: UIView {
     // MARK: - Setup
 
     private func setupUI() {
-        // 插入渐变层到最底层
         layer.addSublayer(gradientLayer)
 
         addSubview(leftStackView)
@@ -101,19 +95,16 @@ class BLOverlayView: UIView {
     }
 
     private func setupConstraints() {
-        // 左侧容器
         leftStackView.snp.makeConstraints { make in
             make.leading.equalToSuperview().offset(8)
             make.bottom.equalToSuperview().offset(-6)
         }
 
-        // 右侧容器
         rightStackView.snp.makeConstraints { make in
             make.trailing.equalToSuperview().offset(-8)
             make.bottom.equalToSuperview().offset(-6)
         }
 
-        // 角标
         badgeContainer.snp.makeConstraints { make in
             make.top.equalToSuperview()
             make.trailing.equalToSuperview()
@@ -126,25 +117,20 @@ class BLOverlayView: UIView {
 
     // MARK: - Public API
 
-    /// 配置显示数据
     func configure(_ overlay: DisplayOverlay) {
-        // 清空现有视图
         leftStackView.arrangedSubviews.forEach { $0.removeFromSuperview() }
         rightStackView.arrangedSubviews.forEach { $0.removeFromSuperview() }
 
-        // 添加左侧项目
         for item in overlay.leftItems {
             let itemView = createInfoItem(icon: item.icon, text: item.text)
             leftStackView.addArrangedSubview(itemView)
         }
 
-        // 添加右侧项目
         for item in overlay.rightItems {
             let itemView = createInfoItem(icon: item.icon, text: item.text)
             rightStackView.addArrangedSubview(itemView)
         }
 
-        // 配置角标
         if let badgeText = overlay.badge?.text, !badgeText.isEmpty {
             badgeLabel.text = badgeText
             badgeContainer.isHidden = false
@@ -158,7 +144,6 @@ class BLOverlayView: UIView {
 
     // MARK: - Helper Methods
 
-    // 创建包含图标和Label的小容器
     private func createInfoItem(icon: String?, text: String) -> UIView {
         let container = UIView()
 

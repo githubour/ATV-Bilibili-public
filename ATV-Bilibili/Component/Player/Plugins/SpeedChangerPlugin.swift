@@ -26,9 +26,9 @@ class SpeedChangerPlugin: NSObject, CommonPlayerPlugin {
 
     private func fadeOutNotifyView() {
         UIView.animate(withDuration: 1.0, animations: {
-            self.notifyView?.alpha = 0.0 // Fade out to invisible
+            self.notifyView?.alpha = 0.0
         }) { _ in
-            self.notifyView?.removeFromSuperview() // Optionally remove from superview after fading out
+            self.notifyView?.removeFromSuperview()
         }
     }
 
@@ -59,15 +59,14 @@ class SpeedChangerPlugin: NSObject, CommonPlayerPlugin {
             notifyView?.textColor = UIColor.white
             containerView?.addSubview(notifyView!)
             notifyView?.numberOfLines = 0
-            notifyView?.layer.cornerRadius = 10 // Set the corner radius
-            notifyView?.layer.masksToBounds = true // Enable masks to bounds
+            notifyView?.layer.cornerRadius = 10
+            notifyView?.layer.masksToBounds = true
             notifyView?.font = UIFont.systemFont(ofSize: 26)
             notifyView?.textAlignment = NSTextAlignment.center
             notifyView?.snp.makeConstraints { make in
-                // make.bottom.equalToSuperview().inset(20) // 20 points from the bottom
-                make.center.equalToSuperview() // Center horizontally
-                make.width.equalTo(300) // Set a width (optional)
-                make.height.equalTo(60) // Set a height (optional)
+                make.center.equalToSuperview()
+                make.width.equalTo(300)
+                make.height.equalTo(60)
             }
         }
         notifyView?.isHidden = false

@@ -52,7 +52,7 @@ class BangumiListViewController: StandardVideoCollectionViewController<FollowBan
 
 extension WebRequest {
     static func requestFollowBangumiList(type: Int, page: Int = 1) async throws -> FollowBangumiListData? {
-        guard let mid = ApiRequest.getToken()?.mid else { return nil }
+        guard let mid = WebRequest.getToken()?.mid else { return nil }
         return try await request(url: EndPoint.followBangumiList, parameters: ["vmid": mid, "type": type, "pn": page, "ps": "24"])
     }
 }

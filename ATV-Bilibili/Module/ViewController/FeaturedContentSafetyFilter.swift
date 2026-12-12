@@ -95,7 +95,7 @@ enum FeaturedContentSafetyFilter {
         "微透",
     ])
 
-    static func allows(feedItem: ApiRequest.FeedResp.Items) -> Bool {
+    static func allows(feedItem: FeedResp.Items) -> Bool {
         let texts = [
             feedItem.title,
             feedItem.ownerName,

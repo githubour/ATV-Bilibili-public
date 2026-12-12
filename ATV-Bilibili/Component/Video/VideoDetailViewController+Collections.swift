@@ -109,7 +109,7 @@ extension VideoDetailViewController: UICollectionViewDataSource {
             if indexPath.item < displayedReplies.count {
                 let cell = collectionView.dequeue(ReplyCell.self, for: indexPath)
                 cell.maxContentLines = 3
-                cell.config(replay: displayedReplies[indexPath.item])
+                cell.config(reply: displayedReplies[indexPath.item], style: .compact)
                 return cell
             }
             let cell = collectionView.dequeue(ReplyLoadMoreCell.self, for: indexPath)

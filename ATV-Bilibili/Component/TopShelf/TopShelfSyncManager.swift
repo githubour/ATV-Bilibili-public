@@ -3,25 +3,11 @@
 //  ATV-Bilibili
 //
 //  拉取「动态/稍后再看」视频列表, 写入 App Group 共享存储,
-//  供 Top Shelf 扩展进程读取展示 (支持双分区: 稍后再看 + 最新动态)。
+//  供 Top Shelf 扩展进程读取展示 (支持三分区: 继续观看 + 稍后再看 + 最新动态)。
 //
 
 import Foundation
 import TVServices
-
-struct TopShelfItemData: Codable {
-    let aid: Int
-    let title: String
-    let cover: String
-}
-
-/// 写入共享存储的整体结构; 空分区不展示
-struct TopShelfSyncData: Codable {
-    var toView: [TopShelfItemData] = []
-    var dynamic: [TopShelfItemData] = []
-    /// 继续观看（看到一半的历史）。向后兼容：老版本写入的 JSON 无此字段时按空处理
-    var history: [TopShelfItemData] = []
-}
 
 /// actor 化（2026-10-20）：此前是普通 class，lastRefresh/lastGoodData/refreshGeneration
 /// 全裸奔——冷启动 SceneDelegate 与 BLTabBar 同时触发 refresh 时，两个并发 Task 都能
@@ -31,7 +17,6 @@ actor TopShelfSyncManager {
 
     /// App Group 跟随构建注入的 bundle id (双版本各自隔离, 不再硬编码)
     static let appGroupID = AppGroupId.current
-    static let storageKey = "topShelfItems"
     private static let maxItemCount = 20
     private static let refreshInterval: TimeInterval = 60 * 15
 
@@ -52,7 +37,7 @@ actor TopShelfSyncManager {
     /// 执行刷新并返回诊断文本(设置页"Top Shelf 数据诊断"展示)
     func refreshAndReport(force: Bool) async -> String {
         let source = Settings.topShelfSource
-        guard source != .off, ApiRequest.isLogin() else {
+        guard source != .off, WebRequest.isLogin() else {
             // 来源关闭或未登录: 清空共享数据, 避免旧账号的个人数据残留在主屏
             lastGoodData = TopShelfSyncData()
             write(TopShelfSyncData())
@@ -114,9 +99,9 @@ actor TopShelfSyncManager {
     /// （actor 隔离：只在本类型内部同步调用，外部经 refreshAndReport 拿到）
     private var statusDescription: String {
         var parts: [String] = []
-        parts.append(ApiRequest.isLogin() ? "已登录" : "未登录")
+        parts.append(WebRequest.isLogin() ? "已登录" : "未登录")
         parts.append("来源:\(Settings.topShelfSource.title)")
-        if let data = UserDefaults(suiteName: Self.appGroupID)?.data(forKey: Self.storageKey),
+        if let data = UserDefaults(suiteName: Self.appGroupID)?.data(forKey: TopShelfContract.storageKey),
            let sync = try? JSONDecoder().decode(TopShelfSyncData.self, from: data)
         {
             parts.append("共享区: 稍后再看\(sync.toView.count)条·动态\(sync.dynamic.count)条·继续观看\(sync.history.count)条")
@@ -178,7 +163,7 @@ actor TopShelfSyncManager {
             return
         }
         if let encoded = try? JSONEncoder().encode(data) {
-            defaults.set(encoded, forKey: Self.storageKey)
+            defaults.set(encoded, forKey: TopShelfContract.storageKey)
             // 写后立刻通知扩展进程跨进程读取, synchronize 消除偶发读到旧值的窗口
             defaults.synchronize()
             lastWriteTime = Date()

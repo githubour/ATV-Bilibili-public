@@ -213,10 +213,9 @@ class FeedCollectionViewController: UIViewController {
         }
     }
 
-    /// 样式优先级：宿主显式指定 > 个人中心内默认侧栏 > 全局设置
+    /// 样式优先级：宿主显式指定 > 全局设置
     private var resolvedDisplayStyle: FeedDisplayStyle {
         if let styleOverride { return styleOverride }
-        if parent?.parent is PersonalViewController { return .sideBar }
         return Settings.displayStyle
     }
 
@@ -273,12 +272,10 @@ class FeedCollectionViewController: UIViewController {
         dataSource.supplementaryViewProvider = { [weak self] collectionView, kind, indexPath in
             guard let self else { return nil }
 
-            // 如果有自定义 header 配置，使用自定义的
             if let customConfig = self.customHeaderConfig, kind == customConfig.elementKind {
                 return customConfig.viewProvider(collectionView, kind, indexPath)
             }
 
-            // 否则使用默认的 TitleSupplementaryView
             return collectionView.dequeueConfiguredReusableSupplementary(
                 using: supplementaryRegistration, for: indexPath
             )

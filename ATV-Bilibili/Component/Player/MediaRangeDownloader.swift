@@ -81,6 +81,8 @@ actor MediaRangeDownloader {
     /// 流式下载：边下载边按顺序向 pipe 交付已验证字节，完成后 close，失败时 fail。
     /// 同一个请求最多交付一次，每次交付严格递增。
     func stream(range: MediaByteRange, to pipe: MediaBytePipe) async {
+        Logger.info("[diag] dl stream start \(range.start)-\(range.end) len=\(range.length) mode=\(mode)")
+        defer { Logger.info("[diag] dl stream end \(range.start)-\(range.end) delivered=\(deliveredBytes) extra=\(extraBytes)") }
         do {
             try Task.checkCancellation()
             guard !candidates.isEmpty else {

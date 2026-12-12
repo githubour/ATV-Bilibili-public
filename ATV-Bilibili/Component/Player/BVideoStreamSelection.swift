@@ -39,6 +39,22 @@ enum BVideoStreamSelection {
             ?? sameQuality.max(by: { $0.bandwidth < $1.bandwidth })
     }
 
+    /// 网络吞吐撑不住时的自动降档目标：取比当前流低一档的 qn，同档优先同编码家族
+    /// （AVC 留在 AVC、HEVC 留在 HEVC），再取该档最高码率。
+    /// 只降一档而不是一步降到底：吞吐可能只是暂时不足，逐档试探避免画质掉得过狠。
+    /// - Returns: 目标流在 `videos` 里的下标与流本身；当前已是最低档时返回 nil
+    static func nextLowerStream(after current: VideoPlayURLInfo.DashInfo.DashMediaInfo,
+                                in videos: [VideoPlayURLInfo.DashInfo.DashMediaInfo])
+        -> (index: Int, stream: VideoPlayURLInfo.DashInfo.DashMediaInfo)?
+    {
+        guard let targetId = videos.map(\.id).filter({ $0 < current.id }).max() else { return nil }
+        let candidates = videos.enumerated().filter { $0.element.id == targetId }
+        let sameFamily = candidates.filter { $0.element.isHevc == current.isHevc }
+        let pool = sameFamily.isEmpty ? candidates : sameFamily
+        guard let best = pool.max(by: { $0.element.bandwidth < $1.element.bandwidth }) else { return nil }
+        return (best.offset, best.element)
+    }
+
     /// 播放列表选流：手动指定流 > 手动指定画质 > 默认最高画质
     static func select(videos: [VideoPlayURLInfo.DashInfo.DashMediaInfo],
                        streamIndex: Int?,

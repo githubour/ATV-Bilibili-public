@@ -210,12 +210,12 @@ extension VideoDetailViewController {
         guard Settings.areaLimitUnlock else { return false }
 
         do {
-            var info: ApiRequest.BangumiInfo?
+            var info: BangumiSeasonSummary?
 
             if seasonId > 0 {
-                info = try await ApiRequest.requestBangumiInfo(seasonID: seasonId)
+                info = try await WebRequest.requestAppBangumiSummary(seasonID: seasonId)
             } else if epid > 0 {
-                info = try await ApiRequest.requestBangumiInfo(epid: epid)
+                info = try await WebRequest.requestAppBangumiSummary(epid: epid)
             }
             guard let info = info else { return false }
 

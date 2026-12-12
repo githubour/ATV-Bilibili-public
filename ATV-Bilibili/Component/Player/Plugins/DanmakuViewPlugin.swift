@@ -62,10 +62,8 @@ extension DanmakuViewPlugin: CommonPlayerPlugin {
             self.timeObserver = nil
         }
 
-        // 保存新的 player 引用
         currentPlayer = player
 
-        // 清空当前显示的弹幕，准备重新同步
         danmakuView.clean()
     }
 
@@ -74,12 +72,10 @@ extension DanmakuViewPlugin: CommonPlayerPlugin {
             return
         }
 
-        // 清理旧的 observer（如果有）
         if let timeObserver, let currentPlayer {
             currentPlayer.removeTimeObserver(timeObserver)
         }
 
-        // 保存新的 player 引用
         currentPlayer = player
 
         // 添加新的 observer 并保存引用。

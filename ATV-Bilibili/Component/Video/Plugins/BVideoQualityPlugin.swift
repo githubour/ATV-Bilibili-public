@@ -129,13 +129,10 @@ class BVideoQualityPlugin: NSObject, CommonPlayerPlugin {
         let supportFormats = playData.videoPlayURLInfo.support_formats
         let videoStreams = playData.videoPlayURLInfo.dash.video
 
-        // 为每个视频流创建一个 QualityOption
         availableQualities = videoStreams.enumerated().map { index, stream in
-            // 尝试从 support_formats 中找到该画质的描述信息
             let format = supportFormats.first { $0.quality == stream.id }
             let baseName = format?.new_description ?? "画质 \(stream.id)"
 
-            // 提取编码类型（avc1 -> AVC, hev1 -> HEVC）
             let codecType: String
             if stream.codecs.starts(with: "avc") {
                 codecType = "AVC"
@@ -159,7 +156,6 @@ class BVideoQualityPlugin: NSObject, CommonPlayerPlugin {
             )
         }
 
-        // 按画质 ID 降序排序，同画质按码率降序排序
         availableQualities.sort {
             if $0.id != $1.id {
                 return $0.id > $1.id
@@ -168,7 +164,6 @@ class BVideoQualityPlugin: NSObject, CommonPlayerPlugin {
             }
         }
 
-        // 设置当前画质为实际返回的画质
         currentQualityId = playData.videoPlayURLInfo.quality
     }
 
@@ -178,18 +173,14 @@ class BVideoQualityPlugin: NSObject, CommonPlayerPlugin {
         menuStreamActions.removeAll()
         let qualityImage = UIImage(systemName: "video.fill")
 
-        // 按画质 ID 分组
         let groupedQualities = Dictionary(grouping: availableQualities, by: { $0.id })
 
-        // 获取所有唯一的画质 ID 并排序
         let sortedQualityIds = groupedQualities.keys.sorted(by: >)
 
-        // 为每个画质创建子菜单
         let qualitySubmenus = sortedQualityIds.map { qualityId -> UIMenu in
             // 分组键来自同一字典，正常必有值；空数组兜底防强解包崩溃（审核行动项 #8）
             let streams = groupedQualities[qualityId] ?? []
 
-            // 获取画质的基础名称（去掉编码和码率信息）
             let baseName: String
             if let firstStream = streams.first {
                 baseName = Self.baseName(of: firstStream.name)
@@ -197,7 +188,6 @@ class BVideoQualityPlugin: NSObject, CommonPlayerPlugin {
                 baseName = "画质 \(qualityId)"
             }
 
-            // 为该画质下的每个流创建菜单项
             let streamActions = streams.map { quality -> UIAction in
                 // 是否为当前实际播放的流(手动锁定/ABR探测/接口返回)
                 let isCurrentStream = quality.streamIndex == effectiveStreamIndex

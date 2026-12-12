@@ -9,6 +9,35 @@ import Alamofire
 import Foundation
 import SwiftProtobuf
 
+/// tvOS 27.2 会对同一 task 重复投递 metrics：第一次之后任务已被 Alamofire 移除，
+/// 第二次会命中 RequestTaskMap 的 fatal（no events corresponding to task）。
+/// App 不使用 Alamofire 的 metrics，这里只放行每个 task 的第一次回调。
+final class SingleMetricsSessionDelegate: SessionDelegate {
+    private let lock = NSLock()
+    private var seen: [Int: Date] = [:]
+
+    override func urlSession(_ session: URLSession, task: URLSessionTask, didFinishCollecting metrics: URLSessionTaskMetrics) {
+        lock.lock()
+        let now = Date()
+        seen = seen.filter { now.timeIntervalSince($0.value) < 60 }
+        let isFirst = seen[task.taskIdentifier] == nil
+        if isFirst { seen[task.taskIdentifier] = now }
+        lock.unlock()
+        guard isFirst else { return }
+        super.urlSession(session, task: task, didFinishCollecting: metrics)
+    }
+}
+
+/// 给 `AF.request` 的调用点用的默认会话（保留 URLSession 默认 Cookie 行为）。
+enum MetricsSafeSession {
+    static let `default`: Session = {
+        let config = URLSessionConfiguration.default
+        config.timeoutIntervalForRequest = 10
+        config.timeoutIntervalForResource = 10
+        return Session(configuration: config, delegate: SingleMetricsSessionDelegate())
+    }()
+}
+
 enum RequestError: Error {
     case networkFail
     case statusFail(code: Int, message: String)
@@ -60,12 +89,12 @@ enum NoCookieSession {
         config.httpShouldSetCookies = false
         config.timeoutIntervalForRequest = 10
         config.timeoutIntervalForResource = 10
-        return Session(configuration: config)
+        return Session(configuration: config, delegate: SingleMetricsSessionDelegate())
     }()
 }
 
-/// 常规请求会话。Cookie 不交给 URLSession 的共享存储，而是由 WebRequest / ApiRequest
-/// 按「当前活动账号」在请求创建时显式注入 Cookie 头 —— 切号只影响之后的新请求，
+/// 常规请求会话。Cookie 不交给 URLSession 的共享存储，而是由 WebRequest
+/// 按「请求创建时快照的账号」显式注入 Cookie 头 —— 切号只影响之后的新请求，
 /// 已在途请求持有创建时的 Cookie 快照，多账号并存不会串扰。
 enum BLSession {
     static let `default`: Session = {
@@ -73,8 +102,29 @@ enum BLSession {
         config.httpShouldSetCookies = false
         config.timeoutIntervalForRequest = 10
         config.timeoutIntervalForResource = 10
-        return Session(configuration: config)
+        return Session(configuration: config, delegate: SingleMetricsSessionDelegate())
     }()
+}
+
+extension WebRequest {
+    /// 主传输会话：不走 Alamofire，绕开 tvOS 27.2 的 metrics/RequestTaskMap 崩溃。
+    static let urlSession: URLSession = {
+        let config = URLSessionConfiguration.default
+        config.httpShouldSetCookies = false
+        config.httpCookieStorage = nil
+        config.timeoutIntervalForRequest = 10
+        config.timeoutIntervalForResource = 10
+        return URLSession(configuration: config)
+    }()
+}
+
+/// 请求签名策略：B 站两族接口的真实差异只有签名方式，
+/// 传输、会话、Cookie 注入与 -101/-352 处理全部共用同一个核心。
+enum RequestSigning {
+    /// Web 接口：WBI 签名；默认带 UA/Referer，非 GET 带 CSRF。
+    case wbi
+    /// App 接口：appkey + appsec MD5 签名。
+    case appKey
 }
 
 enum WebRequest {
@@ -122,6 +172,7 @@ enum WebRequest {
         static let toViewList = "https://api.bilibili.com/x/v2/history/toview"
         static let toViewDel = "https://api.bilibili.com/x/v2/history/toview/del"
         static let toViewAdd = "https://api.bilibili.com/x/v2/history/toview/add"
+        static let toViewClear = "https://api.bilibili.com/x/v2/history/toview/clear"
         // 关注 UP(FollowUps) / 动态流(FollowsGrid)
         static let followings = "https://api.bilibili.com/x/relation/followings"
         static let dynamicFeed = "https://api.bilibili.com/x/polymer/web-dynamic/v1/feed/all"
@@ -138,123 +189,157 @@ enum WebRequest {
         // 弹幕屏蔽词(VideoDanmakuFilter) / AI 总结(AISummaryPlugin)
         static let danmakuFilter = "https://api.bilibili.com/x/dm/filter/user"
         static let aiConclusion = "https://api.bilibili.com/x/web-interface/view/conclusion/get"
+
+        // —— App 接口端点（原 ApiRequest.EndPoint；签名走 .appKey） ——
+        static let loginQR = "https://passport.bilibili.com/x/passport-tv-login/qrcode/auth_code"
+        static let verifyQR = "https://passport.bilibili.com/x/passport-tv-login/qrcode/poll"
+        static let refresh = "https://passport.bilibili.com/api/v2/oauth2/refresh_token"
+        static let feed = "https://app.bilibili.com/x/v2/feed/index"
+        // 推荐流不感兴趣反馈(PiliPlus/bili-webos 双源核实): reason_id 1=不感兴趣(当前视频) 4=不想看此UP主
+        static let feedDislike = "https://app.bilibili.com/x/feed/dislike"
+        static let appSeason = "https://api.bilibili.com/pgc/view/v2/app/season"
+        static let dislike = "https://app.biliapi.net/x/v2/view/dislike"
+        static let upSpaceArchive = "https://app.bilibili.com/x/v2/space/archive/cursor"
     }
 
+    static func getToken() -> LoginToken? {
+        AccountManager.shared.activeAccount?.token
+    }
+
+    static func isLogin() -> Bool {
+        AccountManager.shared.isLoggedIn
+    }
+
+    /// App 接口签名：appkey + appsec MD5（Web 接口用 WBI，不走这里）。
+    static func sign(for param: [String: Any]) -> [String: Any] {
+        var newParam = param
+        newParam["appkey"] = BilibiliCredential.appKey
+        newParam["ts"] = "\(Int(Date().timeIntervalSince1970))"
+        newParam["local_id"] = "0"
+        newParam["mobi_app"] = "iphone"
+        newParam["device"] = "pad"
+        newParam["device_name"] = "iPad"
+        var rawParam = newParam
+            .sorted(by: { $0.0 < $1.0 })
+            .map({ "\($0.key)=\($0.value)" })
+            .joined(separator: "&")
+        rawParam.append(BilibiliCredential.appSecret)
+
+        // 与 WBI 签名共用同一套 MD5 实现(WbiCrypto.md5Hex)
+        newParam["sign"] = WbiCrypto.md5Hex(rawParam)
+        return newParam
+    }
+
+    /// 唯一传输核心（async-only）。
+    /// - signing: `.wbi` = Web 接口；`.appKey` = App 接口。
+    /// - auth: 仅 `.appKey` 生效——带上账号 access_key；Web 接口的登录态走 Cookie。
+    /// - recoverAuth: 收到 -101 时先 refresh 再重试一次；refresh 自身必须传 false，避免递归。
+    /// - accountOverride: 刷新等后台任务固定使用发起时的账号，不随当前活动账号变化。
     static func requestData(method: HTTPMethod = .get,
                             url: URLConvertible,
                             parameters: Parameters = [:],
                             headers: [String: String]? = nil,
+                            encoding: ParameterEncoding = URLEncoding.default,
                             noCookie: Bool = false,
-                            complete: ((Result<Data, RequestError>) -> Void)? = nil)
+                            signing: RequestSigning = .wbi,
+                            auth: Bool = true,
+                            recoverAuth: Bool = true,
+                            accountOverride: AccountManager.Account? = nil) async throws -> Data
     {
-        var parameters = parameters
-        if method != .get {
-            parameters["biliCSRF"] = CookieHandler.shared.csrf()
-            parameters["csrf"] = CookieHandler.shared.csrf()
-        }
-
-        var afheaders = HTTPHeaders()
-        if let headers {
-            for (k, v) in headers {
-                afheaders.add(HTTPHeader(name: k, value: v))
-            }
-        }
-
-        if !afheaders.contains(where: { $0.name == "User-Agent" }) {
-            afheaders.add(.userAgent(Keys.userAgent))
-        }
-
-        if !afheaders.contains(where: { $0.name == "Referer" }) {
-            afheaders.add(HTTPHeader(name: "Referer", value: Keys.referer))
-        }
-
-        // 按当前活动账号注入 Cookie（noCookie 请求跳过）；快照进请求头后即与后续换号解耦
-        if !noCookie,
-           let resolvedURL = try? url.asURL(),
-           let cookieHeader = CookieHandler.shared.cookieHeader(for: resolvedURL)
-        {
-            afheaders.add(HTTPHeader(name: "Cookie", value: cookieHeader))
-        }
-
-        // Session 配置(超时/无Cookie)在创建时已固定, 不在请求期修改
-        let session = noCookie ? NoCookieSession.session : BLSession.default
-
-        let completionHandler: (AFDataResponse<Data>) -> Void = { response in
-            switch response.result {
-            case let .success(data):
-                complete?(.success(data))
-            case let .failure(err):
-                Logger.warn("[web] network fail: \(err)")
-                complete?(.failure(.networkFail))
-            }
-        }
-
-        addWbiSign(method: method, url: url, parameters: parameters) { wbiSign in
-            if let wbiSign {
-                session.request(wbiSign,
-                                method: method,
-                                encoding: URLEncoding.default,
-                                headers: afheaders)
-                    .responseData(completionHandler: completionHandler)
-            } else {
-                session.request(url,
-                                method: method,
-                                parameters: parameters,
-                                encoding: URLEncoding.default,
-                                headers: afheaders)
-                    .responseData(completionHandler: completionHandler)
-            }
-        }
-    }
-
-    static func requestIndex() {
-        requestData(url: EndPoint.homePage, complete: {
-            _ in
-            CookieHandler.shared.backupCookies()
-        })
-    }
-
-    static func requestPB<T: SwiftProtobuf.Message>(method: HTTPMethod = .get,
-                                                    url: URLConvertible,
-                                                    parameters: Parameters = [:],
-                                                    headers: [String: String]? = nil,
-                                                    noCookie: Bool = false,
-                                                    complete: ((Result<T, RequestError>) -> Void)? = nil)
-    {
-        requestData(method: method, url: url, parameters: parameters, headers: headers, noCookie: noCookie) { response in
-            switch response {
-            case let .success(data):
-                // protobuf 解码挪到后台：热门稿件单段弹幕上千条消息，主线程解码可造成
-                // 可感知卡顿；完成后回主线程再回调，下游的线程假设完全不变
-                DispatchQueue.global(qos: .utility).async {
-                    do {
-                        let protobufObject = try T(serializedBytes: data)
-                        DispatchQueue.main.async {
-                            complete?(.success(protobufObject))
-                        }
-                    } catch let err {
-                        DispatchQueue.main.async {
-                            Logger.warn("Protobuf parsing error: \(err.localizedDescription)")
-                            complete?(.failure(.decodeFail(message: "probobuf decode error: \(err)")))
-                        }
-                    }
+        var didRecoverAuth = false
+        while true {
+            // 请求创建时一次性快照账号：token 与 Cookie 必须来自同一个 mid，
+            // 否则构造期间切号会出现 A 的 access_key 配 B 的 cookie。
+            let account = accountOverride ?? AccountManager.shared.activeAccount
+            let requestMID = account?.profile.mid
+            var parameters = parameters
+            if signing == .appKey {
+                if auth {
+                    parameters["access_key"] = account?.token.accessToken
                 }
-            case let .failure(err):
-                complete?(.failure(err))
+                parameters = sign(for: parameters)
+            } else if method != .get {
+                // Web 写接口必须带 CSRF（bili_jct 的两个别名都发，服务端任一都能识别）
+                parameters["biliCSRF"] = CookieHandler.shared.csrf()
+                parameters["csrf"] = CookieHandler.shared.csrf()
             }
-        }
-    }
 
-    static func requestData(method: HTTPMethod = .get,
-                            url: URLConvertible,
-                            parameters: Parameters = [:],
-                            headers: [String: String]? = nil,
-                            noCookie: Bool = false) async throws -> Data
-    {
-        try await withCheckedThrowingContinuation { configure in
-            requestData(method: method, url: url, parameters: parameters, headers: headers, noCookie: noCookie) { resp in
-                configure.resume(with: resp)
+            var afheaders = HTTPHeaders()
+            if let headers {
+                for (k, v) in headers {
+                    afheaders.add(HTTPHeader(name: k, value: v))
+                }
             }
+            if signing == .wbi {
+                if !afheaders.contains(where: { $0.name == "User-Agent" }) {
+                    afheaders.add(.userAgent(Keys.userAgent))
+                }
+                if !afheaders.contains(where: { $0.name == "Referer" }) {
+                    afheaders.add(HTTPHeader(name: "Referer", value: Keys.referer))
+                }
+            }
+
+            // 按快照的 mid 注入 Cookie（noCookie 请求跳过）；写入请求头后即与后续换号解耦
+            if !noCookie,
+               let resolvedURL = try? url.asURL(),
+               let cookieHeader = CookieHandler.shared.cookieHeader(for: resolvedURL, mid: requestMID)
+            {
+                afheaders.add(HTTPHeader(name: "Cookie", value: cookieHeader))
+            }
+
+            var requestURL = url
+            var requestParameters = parameters
+            if signing == .wbi,
+               let signed = await addWbiSign(method: method, url: url, parameters: parameters),
+               let signedURL = URL(string: signed)
+            {
+                requestURL = signedURL
+                requestParameters = [:]
+            }
+
+            let data: Data
+            do {
+                var urlRequest = try URLRequest(url: requestURL.asURL())
+                urlRequest.httpMethod = method.rawValue
+                for header in afheaders {
+                    urlRequest.setValue(header.value, forHTTPHeaderField: header.name)
+                }
+                let encodedRequest = try encoding.encode(urlRequest, with: requestParameters)
+                (data, _) = try await Self.urlSession.data(for: encodedRequest)
+            } catch {
+                Logger.warn("[request] network fail: \(error) url:\(url)")
+                throw RequestError.networkFail
+            }
+
+            guard let status = APIResponse.status(from: data), status.code != 0 else { return data }
+
+            if status.code == -101 {
+                // 与旧 ApiRequest 一致：先 refresh 再重试一次；refresh 失败或缺账号才回登录页
+                let canRecover = recoverAuth
+                    && !didRecoverAuth
+                    && requestMID != nil
+                    && AccountManager.shared.activeAccount?.profile.mid == requestMID
+                if canRecover,
+                   await refreshToken(),
+                   AccountManager.shared.activeAccount?.profile.mid == requestMID
+                {
+                    didRecoverAuth = true
+                    continue
+                }
+                let isActive = await MainActor.run {
+                    AccountManager.shared.handleAuthenticationFailure(mid: requestMID)
+                }
+                if isActive {
+                    await MainActor.run { AppDelegate.shared.showLoginForExpiredSession() }
+                }
+            }
+            // 风控校验失败，清掉 wbi 签名缓存下次重新取
+            if status.code == -352 {
+                Logger.warn("WbiSign error (code=-352), clearing cache. URL: \(url)")
+                WbiKeysCache.shared.clear()
+            }
+            Logger.warn("[request] code:\(status.code) \(status.message) url:\(url)")
+            throw RequestError.statusFail(code: status.code, message: status.message)
         }
     }
 
@@ -265,10 +350,21 @@ enum WebRequest {
                                       headers: [String: String]? = nil,
                                       decoder: JSONDecoder? = nil,
                                       noCookie: Bool = false,
-                                      dataObj: String = "data") async throws -> T
+                                      dataObj: String = "data",
+                                      signing: RequestSigning = .wbi,
+                                      auth: Bool = true,
+                                      recoverAuth: Bool = true,
+                                      accountOverride: AccountManager.Account? = nil) async throws -> T
     {
-        let raw = try await requestData(method: method, url: url, parameters: parameters, headers: headers, noCookie: noCookie)
-        try throwIfStatusFail(raw, url: url)
+        let raw = try await requestData(method: method,
+                                        url: url,
+                                        parameters: parameters,
+                                        headers: headers,
+                                        noCookie: noCookie,
+                                        signing: signing,
+                                        auth: auth,
+                                        recoverAuth: recoverAuth,
+                                        accountOverride: accountOverride)
         #if DEBUG
             Logger.debug("\(url) response: \(String(data: raw, encoding: .utf8) ?? "")")
         #endif
@@ -276,7 +372,7 @@ enum WebRequest {
         do {
             return try (decoder ?? JSONDecoder()).decode(T.self, from: object)
         } catch {
-            Logger.warn("[web] decode fail: \(error) url:\(url)")
+            Logger.warn("[request] decode fail: \(error) url:\(url)")
             throw RequestError.decodeFail(message: "\(error)")
         }
     }
@@ -286,48 +382,48 @@ enum WebRequest {
                             url: URLConvertible,
                             parameters: Parameters = [:],
                             headers: [String: String]? = nil,
-                            noCookie: Bool = false) async throws
+                            noCookie: Bool = false,
+                            signing: RequestSigning = .wbi,
+                            auth: Bool = true,
+                            recoverAuth: Bool = true) async throws
     {
-        let raw = try await requestData(method: method, url: url, parameters: parameters, headers: headers, noCookie: noCookie)
-        try throwIfStatusFail(raw, url: url)
+        _ = try await requestData(method: method,
+                                  url: url,
+                                  parameters: parameters,
+                                  headers: headers,
+                                  noCookie: noCookie,
+                                  signing: signing,
+                                  auth: auth,
+                                  recoverAuth: recoverAuth)
     }
 
-    private static func throwIfStatusFail(_ raw: Data, url: URLConvertible) throws {
-        guard let status = APIResponse.status(from: raw), status.code != 0 else { return }
-        Logger.warn("[web] code:\(status.code) \(status.message) url:\(url)")
-        if status.code == -101 {
-            // 与 ApiRequest 保持一致：Web 接口不再默默弹一句“登录失效”，
-            // 而是标记账号并回登录页；这里不做删号（refresh_token 仍可能恢复）。
-            let mid = AccountManager.shared.activeAccount?.profile.mid
-            Task { @MainActor in
-                let isActive = AccountManager.shared.handleAuthenticationFailure(mid: mid)
-                if isActive { AppDelegate.shared.showLoginForExpiredSession() }
-            }
-        }
-        // 风控校验失败，清掉 wbi 签名缓存下次重新取
-        if status.code == -352 {
-            Logger.warn("WbiSign error (code=-352), clearing cache. URL: \(url)")
-            WbiKeysCache.shared.clear()
-        }
-        throw RequestError.statusFail(code: status.code, message: status.message)
-    }
-
+    /// protobuf 响应：解码放到后台（热门稿件单段弹幕上千条，主线程解码可感知卡顿）
     static func requestPB<T: SwiftProtobuf.Message>(method: HTTPMethod = .get,
                                                     url: URLConvertible,
                                                     parameters: Parameters = [:],
                                                     headers: [String: String]? = nil,
                                                     noCookie: Bool = false) async throws -> T
     {
-        return try await withCheckedThrowingContinuation { configure in
-            requestPB(method: method, url: url, parameters: parameters, headers: headers, noCookie: noCookie) {
-                (res: Result<T, RequestError>) in
-                switch res {
-                case let .success(content):
-                    configure.resume(returning: content)
-                case let .failure(err):
-                    configure.resume(throwing: err)
-                }
-            }
+        let data = try await requestData(method: method,
+                                         url: url,
+                                         parameters: parameters,
+                                         headers: headers,
+                                         noCookie: noCookie)
+        do {
+            return try await Task.detached(priority: .utility) {
+                try T(serializedBytes: data)
+            }.value
+        } catch {
+            Logger.warn("Protobuf parsing error: \(error.localizedDescription)")
+            throw RequestError.decodeFail(message: "probobuf decode error: \(error)")
+        }
+    }
+
+    /// 首页请求只用于让服务端回种匿名 cookie 并回写账号 cookie
+    static func requestIndex() {
+        Task {
+            _ = try? await requestData(url: EndPoint.homePage)
+            CookieHandler.shared.backupCookies()
         }
     }
 }
